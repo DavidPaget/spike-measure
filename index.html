@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#1b1f24">
+  <title>Spike Measure</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-view="viewCamera">
+  <header id="bar">
+    <button id="btnSpike" class="pill" data-state="disconnected"><span class="dot"></span><span id="spikeText">Connect Spike</span></button>
+    <span id="power" class="power"></span>
+    <span id="distance" class="dist" data-stable="false">– m</span>
+  </header>
+
+  <main>
+    <section id="viewCamera" class="view">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="crosshair" aria-hidden="true"></div>
+      <div id="level" class="level"></div>
+      <div id="camMsg" class="cam-msg hidden"></div>
+      <div class="cam-controls">
+        <button id="btnGallery" class="round" aria-label="Photos">▦</button>
+        <button id="btnShoot" class="shutter" aria-label="Take photo" disabled></button>
+        <button id="btnSettings" class="round" aria-label="Settings">⚙</button>
+      </div>
+    </section>
+
+    <section id="viewMeasure" class="view">
+      <canvas id="canvas"></canvas>
+      <canvas id="loupe" class="loupe hidden" width="240" height="240"></canvas>
+      <div id="info" class="info"></div>
+      <nav class="toolbar">
+        <button id="btnBack">‹ Camera</button>
+        <button class="tool active" data-tool="line">Line</button>
+        <button class="tool" data-tool="area">Area</button>
+        <button id="btnUndo">Undo</button>
+        <button id="btnMore">More</button>
+      </nav>
+      <div id="moreMenu" class="sheet hidden">
+        <button id="btnCalibrate">Calibrate from selected line</button>
+        <button id="btnDeleteShape">Delete selected shape</button>
+        <button id="btnExport">Save / share image</button>
+        <button id="btnDeletePhoto" class="danger">Delete photo</button>
+        <button id="btnCloseMore">Close</button>
+      </div>
+    </section>
+
+    <section id="viewGallery" class="view page">
+      <div class="page-head"><button data-go="viewCamera">‹ Camera</button><h1>Photos</h1></div>
+      <div id="galleryGrid" class="grid"></div>
+    </section>
+
+    <section id="viewSettings" class="view page">
+      <div class="page-head"><button data-go="viewCamera">‹ Camera</button><h1>Settings</h1></div>
+      <h2>Camera</h2>
+      <select id="camSelect"></select>
+      <p class="muted">Use the main 1× back camera. Each camera needs its own calibration.</p>
+
+      <h2>Calibration</h2>
+      <ul id="calList" class="cal"></ul>
+      <p class="muted">To calibrate: take a photo of something with a known length, ideally over 1&nbsp;m long and 2 to 5&nbsp;m away,
+        square to the camera. Draw a line along it, then choose More › Calibrate and enter the real length.</p>
+      <button id="btnClearCal" class="danger">Clear calibrations</button>
+
+      <h2>How measuring works</h2>
+      <p class="muted">The laser gives the distance to the point under the crosshair. Lengths are only right on a flat
+        surface that is square to the camera and at that distance. Points in front of or behind that surface will be wrong.
+        The laser averages several readings; in testing it was within about 2&nbsp;cm at 1 to 2&nbsp;m.</p>
+
+      <h2>Diagnostics</h2>
+      <pre id="diag" class="diag"></pre>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
