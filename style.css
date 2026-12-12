@@ -61,6 +61,8 @@ body[data-align="on"] .crosshair::after { height: 1px; }
 .align-dist.far { color: #4da3ff; }
 .align-strip { display: block; width: 180px; height: 44px; margin: 6px 0 4px; }
 .align-sub { font-size: 12px; color: var(--muted); }
+.align-note { font-size: 13px; color: var(--warn); max-width: 220px; }
+.align-note:empty { display: none; }
 .align-bottom { position: absolute; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom));
   display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
 .align-bottom > * { pointer-events: auto; }

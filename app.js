@@ -30,6 +30,10 @@ function toast(msg, ms = 3500) {
   toastTimer = setTimeout(() => el.toast.classList.add('hidden'), ms);
 }
 
+// Show script errors on screen: there is no console on the phone.
+window.addEventListener('error', (e) => toast(`Error: ${e.message}`, 10000));
+window.addEventListener('unhandledrejection', (e) => toast(`Error: ${e.reason?.message || e.reason}`, 10000));
+
 // ---------- Spike ----------
 const spike = new SpikeLink();
 const filter = new DistanceFilter();
@@ -42,10 +46,13 @@ spike.addEventListener('status', (e) => {
   el.btnSpike.title = detail;
   if (state !== 'connected') filter.clear();
   updateDistance();
+  if (align.on) renderAlign();
 });
 spike.addEventListener('distance', (e) => { filter.add(e.detail.d); updateDistance(); if (align.on) alignReading(e.detail.d); });
+let lastPower = null;
 spike.addEventListener('power', (e) => {
   const { usb, volts } = e.detail;
+  lastPower = e.detail;
   el.power.textContent = usb ? 'USB' : `${volts.toFixed(1)} V`;
   el.power.classList.toggle('warn', !usb && volts < 3.6);
   el.power.title = !usb && volts < 3.6 ? 'Battery low: the laser stops reporting below about 3.5 V' : '';
@@ -186,11 +193,22 @@ screen.orientation?.addEventListener('change', () => { placeCrosshair(); if (ali
 // Alignment, as in the original Spike app: aim at an edge with open space behind it, pan until the
 // reading flips between near and far (the laser is then on the edge), and move the crosshair onto
 // the edge with the arrows. A vertical edge in landscape sets one axis, in portrait the other.
-const align = { on: false, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastFar: null, done: { x: false, y: false } };
-const STEP = 0.0005; // of the long side: about 2 px of a 4032 px frame
+// An orientation counts as done only once the reading has flipped near/far there and the arrows were used.
+const align = { on: false, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastAt: 0, lastFar: null, adj: {}, flips: {} };
+const STEP = 0.0005; // of the long side: below this the offset shows as centre
+const orient = () => (Math.abs(screenAngle()) % 180 === 90 ? 'land' : 'port');
+const isDone = (o) => !!align.adj[o] && (align.flips[o] || 0) >= 2;
+
+/** One tap moves the crosshair one screen pixel, whatever the camera resolution. */
+function stepUnits() {
+  const v = el.video, r = v.getBoundingClientRect();
+  if (!v.videoWidth || !r.width) return STEP;
+  const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+  return 1 / (Math.max(v.videoWidth, v.videoHeight) * k);
+}
 
 function enterAlign() {
-  Object.assign(align, { on: true, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastFar: null, done: { x: false, y: false } });
+  Object.assign(align, { on: true, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastAt: 0, lastFar: null, adj: {}, flips: {} });
   document.body.dataset.align = 'on';
   $('align').classList.remove('hidden');
   placeCrosshair();
@@ -211,20 +229,25 @@ function exitAlign() {
 
 function alignReading(d) {
   align.buf.push(d);
+  align.lastAt = Date.now();
   if (align.buf.length > 30) align.buf.shift();
   const st = edgeState(align.buf);
   if (st?.split && d > 0.05 && d < 250) {
-    if (align.lastFar != null && st.isFar !== align.lastFar) navigator.vibrate?.(40);
+    if (align.lastFar != null && st.isFar !== align.lastFar) {
+      navigator.vibrate?.(40);
+      align.flips[orient()] = (align.flips[orient()] || 0) + 1;
+    }
     align.lastFar = st.isFar;
   }
   renderAlign();
 }
 
 function nudge(dx, dy, mult) {
-  const d = screenToDevice({ x: dx * STEP * mult, y: dy * STEP * mult }, screenAngle());
+  const u = stepUnits() * mult;
+  const d = screenToDevice({ x: dx * u, y: dy * u }, screenAngle());
   const clamp = (n) => Math.min(Math.max(n, -0.25), 0.25);
   align.dev = { x: clamp(align.dev.x + d.x), y: clamp(align.dev.y + d.y) };
-  if (Math.abs(d.x) > Math.abs(d.y)) align.done.x = true; else align.done.y = true;
+  align.adj[orient()] = true;
   placeCrosshair();
   renderAlign();
 }
@@ -234,9 +257,21 @@ function renderAlign() {
   const de = $('alignDist');
   const last = align.buf[align.buf.length - 1];
   de.className = 'align-dist';
-  if (spike.state !== 'connected') de.textContent = 'Connect Spike';
-  else if (last == null) de.textContent = 'Waiting…';
-  else if (!st?.split) de.textContent = `${last.toFixed(2)} m`;
+  const note = $('alignNote');
+  const age = align.lastAt ? (Date.now() - align.lastAt) / 1000 : Infinity;
+  note.textContent = '';
+  if (spike.state !== 'connected') {
+    de.textContent = spike.state === 'connecting' ? 'Connecting…' : 'Not connected';
+    note.textContent = 'Tap Connect Spike at the top of the screen.';
+  } else if (age > 3) {
+    de.textContent = 'No readings';
+    note.textContent = lastPower && !lastPower.usb && lastPower.volts < 3.7
+      ? `Spike battery is at ${lastPower.volts.toFixed(1)} V, too low for the laser. Charge it or plug it in.`
+      : 'Connected, but the laser is not reporting. Check it is switched on.';
+  } else if (!st?.split) {
+    de.textContent = `${last.toFixed(2)} m`;
+    note.textContent = 'Pan slowly across the edge until it flips to FAR.';
+  }
   else { de.textContent = `${st.isFar ? 'FAR' : 'NEAR'} ${last.toFixed(2)} m`; de.classList.add(st.isFar ? 'far' : 'near'); }
   drawStrip(st);
 
@@ -251,15 +286,15 @@ function renderAlign() {
   const parts = [fmt(s.x, 'right', 'left'), fmt(s.y, 'down', 'up')].filter(Boolean);
   $('alignOffset').textContent = `Crosshair: ${parts.length ? parts.join(', ') : 'centre'} of the image`;
 
-  const landscape = Math.abs(screenAngle()) % 180 === 90;
-  // A vertical edge: in landscape the left/right arrows move the phone's y axis, in portrait its x axis.
-  $('stepLand').className = `${align.done.y ? 'done' : ''} ${landscape ? 'now' : ''}`;
-  $('stepPort').className = `${align.done.x ? 'done' : ''} ${landscape ? '' : 'now'}`;
-  $('stepLand').textContent = `Landscape${align.done.y ? ' ✓' : ''}`;
-  $('stepPort').textContent = `Portrait${align.done.x ? ' ✓' : ''}`;
+  const landscape = orient() === 'land';
+  const dl = isDone('land'), dp = isDone('port');
+  $('stepLand').className = `${dl ? 'done' : ''} ${landscape ? 'now' : ''}`;
+  $('stepPort').className = `${dp ? 'done' : ''} ${landscape ? '' : 'now'}`;
+  $('stepLand').textContent = `Landscape${dl ? ' ✓' : ''}`;
+  $('stepPort').textContent = `Portrait${dp ? ' ✓' : ''}`;
   let help;
-  if (align.done.x && align.done.y) help = 'Both set. Check: pan slowly across the edge each way. The reading should flip as the crosshair line crosses it. Then Save.';
-  else if ((landscape && align.done.y) || (!landscape && align.done.x)) help = `Done in ${landscape ? 'landscape' : 'portrait'}. Turn the phone to ${landscape ? 'portrait' : 'landscape'} and repeat on the same edge.`;
+  if (dl && dp) help = 'Both set. Check: pan slowly across the edge each way. The reading should flip as the crosshair line crosses it. Then Save.';
+  else if (landscape ? dl : dp) help = `Done in ${landscape ? 'landscape' : 'portrait'}. Turn the phone to ${landscape ? 'portrait' : 'landscape'} and repeat on the same edge.`;
   else help = `Hold the phone in ${landscape ? 'landscape' : 'portrait'} and aim at a vertical edge with a solid surface at least 1 m behind it. `
     + 'Pan slowly sideways until the reading flickers between NEAR and FAR, hold still, then use ◀ ▶ to put the crosshair line on the edge.';
   $('alignHelp').textContent = help;
@@ -294,7 +329,7 @@ function drawStrip(st) {
 for (const b of document.querySelectorAll('.dpad button')) {
   let timer = null, count = 0;
   const stop = () => { clearTimeout(timer); timer = null; };
-  const tick = () => { count++; nudge(+b.dataset.dx, +b.dataset.dy, count > 25 ? 6 : count > 8 ? 2 : 1); timer = setTimeout(tick, 60); };
+  const tick = () => { count++; nudge(+b.dataset.dx, +b.dataset.dy, count > 25 ? 5 : count > 8 ? 2 : 1); timer = setTimeout(tick, 70); };
   b.addEventListener('pointerdown', (e) => {
     e.preventDefault(); b.setPointerCapture(e.pointerId);
     count = 0; nudge(+b.dataset.dx, +b.dataset.dy, 1);
@@ -302,14 +337,17 @@ for (const b of document.querySelectorAll('.dpad button')) {
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stop);
 }
-$('alignReset').addEventListener('click', () => { align.dev = { x: 0, y: 0 }; align.done = { x: false, y: false }; placeCrosshair(); renderAlign(); });
+setInterval(() => { if (align.on) renderAlign(); }, 1000); // so 'No readings' appears when the stream stops
+$('alignReset').addEventListener('click', () => { align.dev = { x: 0, y: 0 }; align.adj = {}; align.flips = {}; placeCrosshair(); renderAlign(); });
 $('alignCancel').addEventListener('click', exitAlign);
 $('alignSave').addEventListener('click', () => {
   const key = currentCamKey();
   if (!key) { toast('The camera is not running, so there is nothing to save the alignment against.'); return; }
+  const dl = isDone('land'), dp = isDone('port');
+  if (!dl && !dp && !confirm('No edge has been lined up yet (the reading has not flipped near/far while you used the arrows). Save the crosshair where it is anyway?')) return;
   const st = edgeState(align.buf);
   store.setLaser(key, { x: align.dev.x, y: align.dev.y, at: Date.now(), d: st?.split ? st.near : null });
-  if (!(align.done.x && align.done.y)) toast('Saved. Only one orientation was adjusted: do the other when you can.', 5000);
+  if (!(dl && dp)) toast(`Saved. ${dl ? 'Portrait' : dp ? 'Landscape' : 'Neither orientation'} is still to do.`, 5000);
   else toast('Laser alignment saved.');
   exitAlign();
 });
@@ -701,4 +739,4 @@ $('btnClearCal').addEventListener('click', () => {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (!SpikeLink.supported()) toast('Web Bluetooth is not available in this browser. Use Chrome on Android.', 8000);
 show('viewCamera');
-if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair };
+if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign };
