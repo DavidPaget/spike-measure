@@ -19,9 +19,33 @@
   <main>
     <section id="viewCamera" class="view">
       <video id="video" playsinline muted autoplay></video>
-      <div class="crosshair" aria-hidden="true"></div>
+      <div id="cross" class="crosshair" aria-hidden="true"></div>
       <div id="level" class="level"></div>
       <div id="camMsg" class="cam-msg hidden"></div>
+      <div id="align" class="align hidden">
+        <div class="align-read">
+          <div id="alignDist" class="align-dist">–</div>
+          <canvas id="alignStrip" class="align-strip"></canvas>
+          <div id="alignOffset" class="align-sub"></div>
+        </div>
+        <div class="align-bottom">
+          <div class="align-text">
+            <div class="align-steps"><span id="stepLand">Landscape</span><span id="stepPort">Portrait</span></div>
+            <p id="alignHelp"></p>
+            <div class="align-actions">
+              <button id="alignReset">Reset</button>
+              <button id="alignCancel">Cancel</button>
+              <button id="alignSave" class="primary">Save</button>
+            </div>
+          </div>
+          <div class="dpad">
+            <button data-dx="0" data-dy="-1" class="up" aria-label="Move crosshair up">▲</button>
+            <button data-dx="-1" data-dy="0" class="left" aria-label="Move crosshair left">◀</button>
+            <button data-dx="1" data-dy="0" class="right" aria-label="Move crosshair right">▶</button>
+            <button data-dx="0" data-dy="1" class="down" aria-label="Move crosshair down">▼</button>
+          </div>
+        </div>
+      </div>
       <div class="cam-controls">
         <button id="btnGallery" class="round" aria-label="Photos">▦</button>
         <button id="btnShoot" class="shutter" aria-label="Take photo" disabled></button>
@@ -65,6 +89,14 @@
       <p class="muted">To calibrate: take a photo of something with a known length, ideally over 1&nbsp;m long and 2 to 5&nbsp;m away,
         square to the camera. Draw a line along it, then choose More › Calibrate and enter the real length.</p>
       <button id="btnClearCal" class="danger">Clear calibrations</button>
+
+      <h2>Laser alignment</h2>
+      <ul id="laserList" class="cal"></ul>
+      <p class="muted">The laser does not hit the exact centre of the photo. Aligning moves the crosshair onto the laser spot,
+        so you can see which surface the distance comes from. Do it once per camera, in landscape and then portrait,
+        on a vertical edge such as an outside wall corner with a solid surface at least 1&nbsp;m behind it.</p>
+      <button id="btnAlign">Align laser to crosshair</button>
+      <button id="btnClearLaser" class="danger">Reset alignment</button>
 
       <h2>How measuring works</h2>
       <p class="muted">The laser gives the distance to the point under the crosshair. Lengths are only right on a flat

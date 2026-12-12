@@ -54,3 +54,25 @@ export function fmtArea(m2) {
   if (!Number.isFinite(m2)) return '–';
   return m2 < 1 ? `${(m2 * 1e4).toFixed(0)} cm²` : `${m2.toFixed(2)} m²`;
 }
+
+// Laser alignment. The laser does not hit the exact image centre, so its point is stored as an offset
+// from the centre in units of the image's long side (y down), in the phone's natural portrait frame.
+// The camera image is shown upright whichever way the phone is held, so on screen that offset turns
+// with the phone. screen.orientation.angle is 90 for landscape-primary (top of the phone to the left):
+// the phone's +x then points up the screen and its +y points right.
+export function deviceToScreen(v, angle) {
+  switch (((angle % 360) + 360) % 360) {
+    case 90: return { x: v.y, y: -v.x };
+    case 180: return { x: -v.x, y: -v.y };
+    case 270: return { x: -v.y, y: v.x };
+    default: return { x: v.x, y: v.y };
+  }
+}
+export const screenToDevice = (v, angle) => deviceToScreen(v, -angle);
+
+/** Pixel position of the laser point in an image w×h px shown upright at screen angle `angle`. */
+export function laserPixel(offset, angle, w, h) {
+  const s = deviceToScreen(offset, angle);
+  const L = Math.max(w, h);
+  return { x: w / 2 + s.x * L, y: h / 2 + s.y * L };
+}

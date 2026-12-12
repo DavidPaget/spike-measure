@@ -43,5 +43,17 @@ export function setCalibration(key, cal) {
   localStorage.setItem(CAL_KEY, JSON.stringify(all));
 }
 
+// Laser alignment, per camera like calibration: { x, y } offset from the image centre (see measure.js).
+const LASER_KEY = 'spike.laser';
+export function getLaserAll() {
+  try { return JSON.parse(localStorage.getItem(LASER_KEY)) || {}; } catch { return {}; }
+}
+export function getLaser(key) { return getLaserAll()[key] || null; }
+export function setLaser(key, v) {
+  const all = getLaserAll();
+  if (v) all[key] = v; else delete all[key];
+  localStorage.setItem(LASER_KEY, JSON.stringify(all));
+}
+
 export const getSetting = (k, dflt) => localStorage.getItem(`spike.${k}`) ?? dflt;
 export const setSetting = (k, v) => localStorage.setItem(`spike.${k}`, v);

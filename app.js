@@ -1,5 +1,6 @@
-import { SpikeLink, DistanceFilter } from './spike.js';
-import { metresPerPixel, calibrate, fovDegrees, dist, shapeMeasure, centroid, fmtLen, fmtArea } from './measure.js';
+import { SpikeLink, DistanceFilter, edgeState } from './spike.js';
+import { metresPerPixel, calibrate, fovDegrees, dist, shapeMeasure, centroid, fmtLen, fmtArea,
+  deviceToScreen, screenToDevice, laserPixel } from './measure.js';
 import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,14 +9,14 @@ const el = {
   video: $('video'), level: $('level'), camMsg: $('camMsg'), btnShoot: $('btnShoot'),
   canvas: $('canvas'), loupe: $('loupe'), info: $('info'), moreMenu: $('moreMenu'),
   gallery: $('galleryGrid'), toast: $('toast'), camSelect: $('camSelect'), calList: $('calList'),
-  diag: $('diag'),
+  diag: $('diag'), cross: $('cross'), laserList: $('laserList'),
 };
 
 // ---------- views ----------
 function show(view) {
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('active', v.id === view);
   document.body.dataset.view = view;
-  if (view === 'viewCamera') startCamera(); else stopCamera();
+  if (view === 'viewCamera') startCamera(); else { stopCamera(); exitAlign(); }
   if (view === 'viewGallery') renderGallery();
   if (view === 'viewSettings') renderSettings();
   if (view === 'viewMeasure') requestAnimationFrame(() => { fitCanvas(); fitView(); draw(); });
@@ -42,7 +43,7 @@ spike.addEventListener('status', (e) => {
   if (state !== 'connected') filter.clear();
   updateDistance();
 });
-spike.addEventListener('distance', (e) => { filter.add(e.detail.d); updateDistance(); });
+spike.addEventListener('distance', (e) => { filter.add(e.detail.d); updateDistance(); if (align.on) alignReading(e.detail.d); });
 spike.addEventListener('power', (e) => {
   const { usb, volts } = e.detail;
   el.power.textContent = usb ? 'USB' : `${volts.toFixed(1)} V`;
@@ -100,6 +101,7 @@ async function startCamera() {
   await el.video.play().catch(() => {});
   try { cam.wake = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
   updateDistance();
+  placeCrosshair();
 }
 
 function stopCamera() {
@@ -140,12 +142,176 @@ el.btnShoot.addEventListener('click', async () => {
     id: crypto.randomUUID(), time: Date.now(), blob, w, h,
     d: s.value, sd: s.sd, n: s.n, tilt,
     camKey: store.camKey(cam.label, Math.max(w, h), Math.min(w, h)),
+    laser: laserPixel(laserOffset(), screenAngle(), w, h),
     shapes: [],
   };
   await store.savePhoto(photo);
   el.btnShoot.classList.add('flash');
   setTimeout(() => el.btnShoot.classList.remove('flash'), 200);
   openPhoto(photo);
+});
+
+// ---------- laser point and alignment ----------
+// The crosshair sits where the laser actually hits, from the stored offset for this camera.
+const screenAngle = () => screen.orientation?.angle ?? window.orientation ?? 0;
+function currentCamKey() {
+  const v = el.video;
+  if (!cam.stream || !v.videoWidth) return null;
+  return store.camKey(cam.label, Math.max(v.videoWidth, v.videoHeight), Math.min(v.videoWidth, v.videoHeight));
+}
+function laserOffset() {
+  if (align.on) return align.dev;
+  const k = currentCamKey();
+  const v = k && store.getLaser(k);
+  return v ? { x: v.x, y: v.y } : { x: 0, y: 0 };
+}
+function placeCrosshair() {
+  const v = el.video, r = v.getBoundingClientRect();
+  let x = r.width / 2, y = r.height / 2;
+  if (v.videoWidth && r.width) {
+    if (align.on && !align.loaded) loadAlign();
+    const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight); // object-fit: contain
+    const s = deviceToScreen(laserOffset(), screenAngle());
+    const L = Math.max(v.videoWidth, v.videoHeight);
+    x += s.x * L * k; y += s.y * L * k;
+  }
+  el.cross.style.left = `${x}px`;
+  el.cross.style.top = `${y}px`;
+}
+el.video.addEventListener('resize', placeCrosshair);
+el.video.addEventListener('loadedmetadata', placeCrosshair);
+window.addEventListener('resize', () => { placeCrosshair(); if (align.on) renderAlign(); });
+screen.orientation?.addEventListener('change', () => { placeCrosshair(); if (align.on) renderAlign(); });
+
+// Alignment, as in the original Spike app: aim at an edge with open space behind it, pan until the
+// reading flips between near and far (the laser is then on the edge), and move the crosshair onto
+// the edge with the arrows. A vertical edge in landscape sets one axis, in portrait the other.
+const align = { on: false, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastFar: null, done: { x: false, y: false } };
+const STEP = 0.0005; // of the long side: about 2 px of a 4032 px frame
+
+function enterAlign() {
+  Object.assign(align, { on: true, loaded: false, dev: { x: 0, y: 0 }, buf: [], lastFar: null, done: { x: false, y: false } });
+  document.body.dataset.align = 'on';
+  $('align').classList.remove('hidden');
+  placeCrosshair();
+  renderAlign();
+}
+function loadAlign() {
+  const v = store.getLaser(currentCamKey());
+  align.dev = v ? { x: v.x, y: v.y } : { x: 0, y: 0 };
+  align.loaded = true;
+}
+function exitAlign() {
+  if (!align.on) return;
+  align.on = false;
+  delete document.body.dataset.align;
+  $('align').classList.add('hidden');
+  placeCrosshair();
+}
+
+function alignReading(d) {
+  align.buf.push(d);
+  if (align.buf.length > 30) align.buf.shift();
+  const st = edgeState(align.buf);
+  if (st?.split && d > 0.05 && d < 250) {
+    if (align.lastFar != null && st.isFar !== align.lastFar) navigator.vibrate?.(40);
+    align.lastFar = st.isFar;
+  }
+  renderAlign();
+}
+
+function nudge(dx, dy, mult) {
+  const d = screenToDevice({ x: dx * STEP * mult, y: dy * STEP * mult }, screenAngle());
+  const clamp = (n) => Math.min(Math.max(n, -0.25), 0.25);
+  align.dev = { x: clamp(align.dev.x + d.x), y: clamp(align.dev.y + d.y) };
+  if (Math.abs(d.x) > Math.abs(d.y)) align.done.x = true; else align.done.y = true;
+  placeCrosshair();
+  renderAlign();
+}
+
+function renderAlign() {
+  const st = edgeState(align.buf);
+  const de = $('alignDist');
+  const last = align.buf[align.buf.length - 1];
+  de.className = 'align-dist';
+  if (spike.state !== 'connected') de.textContent = 'Connect Spike';
+  else if (last == null) de.textContent = 'Waiting…';
+  else if (!st?.split) de.textContent = `${last.toFixed(2)} m`;
+  else { de.textContent = `${st.isFar ? 'FAR' : 'NEAR'} ${last.toFixed(2)} m`; de.classList.add(st.isFar ? 'far' : 'near'); }
+  drawStrip(st);
+
+  // Offset relative to the screen, in degrees if this camera is calibrated, else % of the long side.
+  const s = deviceToScreen(align.dev, screenAngle());
+  const cal = store.getCalibration(currentCamKey() || '');
+  const fmt = (n, pos, neg) => {
+    if (Math.abs(n) < STEP / 2) return null;
+    const v = cal ? `${(Math.atan(Math.abs(n) * 2 * cal.tanHalf) * 180 / Math.PI).toFixed(2)}°` : `${(Math.abs(n) * 100).toFixed(2)}%`;
+    return `${v} ${n > 0 ? pos : neg}`;
+  };
+  const parts = [fmt(s.x, 'right', 'left'), fmt(s.y, 'down', 'up')].filter(Boolean);
+  $('alignOffset').textContent = `Crosshair: ${parts.length ? parts.join(', ') : 'centre'} of the image`;
+
+  const landscape = Math.abs(screenAngle()) % 180 === 90;
+  // A vertical edge: in landscape the left/right arrows move the phone's y axis, in portrait its x axis.
+  $('stepLand').className = `${align.done.y ? 'done' : ''} ${landscape ? 'now' : ''}`;
+  $('stepPort').className = `${align.done.x ? 'done' : ''} ${landscape ? '' : 'now'}`;
+  $('stepLand').textContent = `Landscape${align.done.y ? ' ✓' : ''}`;
+  $('stepPort').textContent = `Portrait${align.done.x ? ' ✓' : ''}`;
+  let help;
+  if (align.done.x && align.done.y) help = 'Both set. Check: pan slowly across the edge each way. The reading should flip as the crosshair line crosses it. Then Save.';
+  else if ((landscape && align.done.y) || (!landscape && align.done.x)) help = `Done in ${landscape ? 'landscape' : 'portrait'}. Turn the phone to ${landscape ? 'portrait' : 'landscape'} and repeat on the same edge.`;
+  else help = `Hold the phone in ${landscape ? 'landscape' : 'portrait'} and aim at a vertical edge with a solid surface at least 1 m behind it. `
+    + 'Pan slowly sideways until the reading flickers between NEAR and FAR, hold still, then use ◀ ▶ to put the crosshair line on the edge.';
+  $('alignHelp').textContent = help;
+}
+
+function drawStrip(st) {
+  const c = $('alignStrip'), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (!W) return;
+  if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const vals = align.buf.filter((x) => x > 0.05 && x < 250);
+  if (!vals.length) return;
+  let lo = st ? st.near : Math.min(...vals), hi = st ? st.far : Math.max(...vals);
+  if (hi - lo < 0.2) { const mid = (hi + lo) / 2; lo = mid - 0.1; hi = mid + 0.1; }
+  const pad = (hi - lo) * 0.25;
+  const y = (v) => H - 4 - ((Math.min(Math.max(v, lo - pad), hi + pad) - (lo - pad)) / (hi - lo + 2 * pad)) * (H - 8);
+  if (st?.split) {
+    ctx.strokeStyle = '#666'; ctx.setLineDash([3, 3]); ctx.beginPath();
+    ctx.moveTo(0, y(st.threshold)); ctx.lineTo(W, y(st.threshold)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const n = align.buf.length;
+  align.buf.forEach((v, i) => {
+    if (!(v > 0.05 && v < 250)) return;
+    ctx.fillStyle = !st?.split ? '#ccc' : v >= st.threshold ? '#4da3ff' : '#2ecc71';
+    ctx.beginPath(); ctx.arc(W - 4 - (n - 1 - i) * ((W - 8) / 29), y(v), 3, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+for (const b of document.querySelectorAll('.dpad button')) {
+  let timer = null, count = 0;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  const tick = () => { count++; nudge(+b.dataset.dx, +b.dataset.dy, count > 25 ? 6 : count > 8 ? 2 : 1); timer = setTimeout(tick, 60); };
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); b.setPointerCapture(e.pointerId);
+    count = 0; nudge(+b.dataset.dx, +b.dataset.dy, 1);
+    timer = setTimeout(tick, 400);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stop);
+}
+$('alignReset').addEventListener('click', () => { align.dev = { x: 0, y: 0 }; align.done = { x: false, y: false }; placeCrosshair(); renderAlign(); });
+$('alignCancel').addEventListener('click', exitAlign);
+$('alignSave').addEventListener('click', () => {
+  const key = currentCamKey();
+  if (!key) { toast('The camera is not running, so there is nothing to save the alignment against.'); return; }
+  const st = edgeState(align.buf);
+  store.setLaser(key, { x: align.dev.x, y: align.dev.y, at: Date.now(), d: st?.split ? st.near : null });
+  if (!(align.done.x && align.done.y)) toast('Saved. Only one orientation was adjusted: do the other when you can.', 5000);
+  else toast('Laser alignment saved.');
+  exitAlign();
 });
 
 $('btnGallery').addEventListener('click', () => show('viewGallery'));
@@ -219,6 +385,17 @@ function shapeText(shape, scale) {
   return `${fmtArea(r.area)} · P ${fmtLen(r.perimeter)}`;
 }
 
+/** Where the laser hit when the photo was taken: the distance applies to the surface at this point. */
+function drawLaserMark(ctx, p, r) {
+  for (const [colour, width] of [['rgba(0,0,0,0.7)', r / 3], ['#ff2d55', r / 6]]) {
+    ctx.strokeStyle = colour; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.moveTo(p.x - r * 1.8, p.y); ctx.lineTo(p.x - r * 0.4, p.y); ctx.moveTo(p.x + r * 0.4, p.y); ctx.lineTo(p.x + r * 1.8, p.y);
+    ctx.moveTo(p.x, p.y - r * 1.8); ctx.lineTo(p.x, p.y - r * 0.4); ctx.moveTo(p.x, p.y + r * 0.4); ctx.lineTo(p.x, p.y + r * 1.8);
+    ctx.stroke();
+  }
+}
+
 /** Draw shapes in a coordinate space given by map(); sizes in that space's pixels. */
 function drawShapes(ctx, map, { lw, r, font }, scale) {
   for (const s of m.shapes) {
@@ -256,6 +433,7 @@ function draw() {
   ctx.fillStyle = '#111'; ctx.fillRect(0, 0, m.cssW, m.cssH);
   ctx.drawImage(m.img, m.ox, m.oy, m.photo.w * m.scale, m.photo.h * m.scale);
   const scale = photoScale();
+  if (m.photo.laser) drawLaserMark(ctx, toScr(m.photo.laser), 9);
   drawShapes(ctx, toScr, { lw: 2.5, r: 7, font: 14 }, scale);
   const cal = store.getCalibration(m.photo.camKey);
   el.info.innerHTML = `Laser <b>${m.photo.d.toFixed(2)} m</b> ±${(m.photo.sd ?? 0).toFixed(2)}`
@@ -454,6 +632,7 @@ $('btnExport').addEventListener('click', async () => {
   c.width = w; c.height = h + footer;
   const ctx = c.getContext('2d');
   ctx.drawImage(m.img, 0, 0);
+  if (m.photo.laser) drawLaserMark(ctx, m.photo.laser, 8 * k);
   const prevSel = m.selected; m.selected = null;
   drawShapes(ctx, (p) => p, { lw: 3 * k, r: 6 * k, font: 18 * k }, photoScale());
   m.selected = prevSel;
@@ -502,7 +681,17 @@ async function renderSettings() {
   el.calList.innerHTML = keys.length
     ? keys.map((k) => `<li><b>${k}</b><br>${cals[k].fov.toFixed(1)}° · from ${cals[k].mm} mm at ${cals[k].d.toFixed(2)} m · ${new Date(cals[k].at).toLocaleDateString('en-AU')}</li>`).join('')
     : '<li class="muted">None yet.</li>';
+  const lasers = store.getLaserAll();
+  const lk = Object.keys(lasers);
+  el.laserList.innerHTML = lk.length
+    ? lk.map((k) => `<li><b>${k}</b><br>offset ${(lasers[k].x * 100).toFixed(2)}%, ${(lasers[k].y * 100).toFixed(2)}% of the long side`
+      + `${lasers[k].d ? ` · aligned at ${lasers[k].d.toFixed(1)} m` : ''} · ${new Date(lasers[k].at).toLocaleDateString('en-AU')}</li>`).join('')
+    : '<li class="muted">Not aligned: the crosshair is at the image centre.</li>';
 }
+$('btnAlign').addEventListener('click', () => { show('viewCamera'); enterAlign(); });
+$('btnClearLaser').addEventListener('click', () => {
+  if (confirm('Reset the laser alignment for every camera?')) { localStorage.removeItem('spike.laser'); renderSettings(); }
+});
 el.camSelect.addEventListener('change', () => { store.setSetting('camera', el.camSelect.value); stopCamera(); toast('Camera changed. Calibrate again for this camera.'); });
 $('btnClearCal').addEventListener('click', () => {
   if (confirm('Clear all calibrations?')) { localStorage.removeItem('spike.calibration'); renderSettings(); }
@@ -512,4 +701,4 @@ $('btnClearCal').addEventListener('click', () => {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (!SpikeLink.supported()) toast('Web Bluetooth is not available in this browser. Use Chrome on Android.', 8000);
 show('viewCamera');
-if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw };
+if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair };

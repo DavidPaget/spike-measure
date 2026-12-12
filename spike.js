@@ -83,6 +83,22 @@ export class DistanceFilter {
  * Bluetooth link with keep-alive and automatic reconnection.
  * Events: 'status' {state, detail}, 'distance' {d}, 'power' {usb, volts}, 'sentence' {raw, ok}
  */
+/**
+ * Near/far split of recent raw readings, for aligning the laser on an edge with open space behind it.
+ * Uses the 10th and 90th percentiles so one stray reading does not set the range.
+ * Returns null with too few readings, split=false while every reading is on one surface.
+ */
+export function edgeState(values) {
+  const v = values.filter((x) => x > 0.05 && x < 250).sort((a, b) => a - b);
+  if (v.length < 4) return null;
+  const q = (p) => v[Math.min(v.length - 1, Math.max(0, Math.round(p * (v.length - 1))))];
+  const near = q(0.1), far = q(0.9);
+  const split = far - near >= Math.max(0.3, 0.15 * near);
+  const threshold = (near + far) / 2;
+  const last = values[values.length - 1];
+  return { near, far, split, threshold, last, isFar: split ? last >= threshold : null };
+}
+
 export class SpikeLink extends EventTarget {
   constructor() {
     super();
