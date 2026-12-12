@@ -1,5 +1,5 @@
 // Caches the app shell so it opens with no signal on site. Bump CACHE on every release.
-const CACHE = 'spike-v3';
+const CACHE = 'spike-v4';
 const SHELL = ['./', 'index.html', 'app.js', 'spike.js', 'measure.js', 'store.js', 'style.css',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 

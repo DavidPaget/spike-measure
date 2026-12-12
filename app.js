@@ -48,14 +48,16 @@ spike.addEventListener('status', (e) => {
   updateDistance();
   if (align.on) renderAlign();
 });
-spike.addEventListener('distance', (e) => { filter.add(e.detail.d); updateDistance(); if (align.on) alignReading(e.detail.d); });
+let lastLaserAt = 0;
+spike.addEventListener('distance', (e) => { lastLaserAt = Date.now(); filter.add(e.detail.d); updateDistance(); if (align.on) alignReading(e.detail.d); });
 let lastPower = null;
 spike.addEventListener('power', (e) => {
   const { usb, volts } = e.detail;
   lastPower = e.detail;
   el.power.textContent = usb ? 'USB' : `${volts.toFixed(1)} V`;
-  el.power.classList.toggle('warn', !usb && volts < 3.6);
-  el.power.title = !usb && volts < 3.6 ? 'Battery low: the laser stops reporting below about 3.5 V' : '';
+  // On 13 Dec 2026 the laser had stopped at 3.6 V on battery, so warn from 3.7 V.
+  el.power.classList.toggle('warn', !usb && volts < 3.7);
+  el.power.title = !usb && volts < 3.7 ? 'Battery low: the laser stops reporting at about 3.6 V' : '';
 });
 spike.addEventListener('sentence', (e) => {
   diagLines.push(`${e.detail.ok ? ' ' : '!'} ${e.detail.raw}`);
@@ -78,6 +80,7 @@ function updateDistance() {
   el.distance.dataset.stable = ok;
   if (spike.state !== 'connected') el.distance.textContent = '– m';
   else if (ok) el.distance.textContent = `${s.value.toFixed(2)} m`;
+  else if (Date.now() - lastLaserAt > 3000) el.distance.textContent = lastPower && !lastPower.usb && lastPower.volts < 3.7 ? 'Charge Spike' : 'No laser';
   else el.distance.textContent = s.last != null && s.last < 250 ? `${s.last.toFixed(2)} m…` : 'No target';
   el.btnShoot.disabled = !(ok && cam.stream);
 }
@@ -736,7 +739,15 @@ $('btnClearCal').addEventListener('click', () => {
 });
 
 // ---------- start ----------
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // When a new release takes over, reload once so it is used straight away rather than on the next open.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloading) { reloading = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 if (!SpikeLink.supported()) toast('Web Bluetooth is not available in this browser. Use Chrome on Android.', 8000);
 show('viewCamera');
 if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign };
