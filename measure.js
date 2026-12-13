@@ -137,6 +137,22 @@ export function measure3D(shape, K, S) {
   return out;
 }
 
+/** The photo's Plane rectangle, if it has a finished one. */
+export const planeOf = (shapes) => shapes.find((s) => s.type === 'plane' && !s.open && s.pts.length === 4) || null;
+
+/**
+ * Camera and surface for a photo: null until the camera is calibrated. The surface goes through the
+ * laser point; its angle comes from the Plane rectangle if there is one, otherwise square on.
+ */
+export function photoGeom(photo, shapes, tanHalf) {
+  if (!tanHalf) return null;
+  const K = camera(photo.w, photo.h, tanHalf);
+  const ref = planeOf(shapes);
+  const n = ref ? normalFromQuad(ref.pts, K) : null;
+  const laser = photo.laser || { x: photo.w / 2, y: photo.h / 2 };
+  return { K, n, S: surface(K, laser, photo.d, n || undefined) };
+}
+
 /** Turn and tilt of the surface away from square on, in degrees (positive: right side / bottom further away). */
 export function surfaceAngles(n) {
   const deg = (r) => (r * 180) / Math.PI;

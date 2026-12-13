@@ -1,7 +1,9 @@
 import { SpikeLink, DistanceFilter, edgeState } from './spike.js';
 import { fovDegrees, dist, centroid, fmtLen, fmtArea, deviceToScreen, screenToDevice, laserPixel,
-  camera, normalFromQuad, surface, measure3D, surfaceAngles, solveTanHalf } from './measure.js';
+  measure3D, surfaceAngles, solveTanHalf, photoGeom, planeOf } from './measure.js';
 import * as store from './store.js';
+import { GeoTracker, targetPosition } from './geo.js';
+import { buildBackup, restoreBackup, measurementsCsv, photoStem } from './backup.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -9,7 +11,7 @@ const el = {
   video: $('video'), level: $('level'), camMsg: $('camMsg'), btnShoot: $('btnShoot'),
   canvas: $('canvas'), loupe: $('loupe'), info: $('info'), moreMenu: $('moreMenu'),
   gallery: $('galleryGrid'), toast: $('toast'), camSelect: $('camSelect'), calList: $('calList'),
-  diag: $('diag'), cross: $('cross'), laserList: $('laserList'),
+  diag: $('diag'), cross: $('cross'), laserList: $('laserList'), gps: $('gps'),
 };
 
 // ---------- views ----------
@@ -86,6 +88,42 @@ function updateDistance() {
 }
 setInterval(updateDistance, 500); // readings age out even when none arrive
 
+// ---------- location ----------
+const geo = new GeoTracker();
+const geoWanted = () => store.getSetting('geo', '1') === '1';
+const declination = () => { const v = parseFloat(store.getSetting('declination', '')); return Number.isFinite(v) ? v : 0; };
+
+function renderGps() {
+  const c = el.gps;
+  c.classList.toggle('hidden', !geoWanted());
+  c.classList.remove('ok', 'warn');
+  const snap = geo.snapshot();
+  const hdg = snap?.heading == null ? '' : ` · ${Math.round((snap.heading + declination() + 360) % 360)}°`;
+  if (geo.state === 'denied') { c.textContent = 'GPS blocked'; c.classList.add('warn'); }
+  else if (geo.state === 'unavailable') { c.textContent = 'No GPS'; c.classList.add('warn'); }
+  else if (snap?.lat != null) {
+    c.textContent = `GPS ±${Math.round(snap.acc)} m${hdg}`;
+    c.classList.add(snap.acc <= 10 ? 'ok' : 'warn');
+  } else c.textContent = geo.state === 'off' ? 'GPS off' : `GPS…${hdg}`;
+  if (document.body.dataset.view === 'viewSettings') renderGeoStatus();
+}
+geo.addEventListener('change', renderGps);
+setInterval(renderGps, 5000); // a fix goes stale with no event
+
+function renderGeoStatus() {
+  const s = geo.snapshot();
+  const parts = [];
+  if (!geoWanted()) parts.push('Off.');
+  else if (geo.state === 'denied') parts.push('Location permission is blocked: allow it for this site in Chrome (padlock › Permissions).');
+  else if (s?.lat != null) parts.push(`Now: ${s.lat.toFixed(6)}, ${s.lon.toFixed(6)} ±${Math.round(s.acc)} m.`);
+  else parts.push(geo.state === 'off' ? 'Starts with the camera.' : 'Waiting for a GPS fix…');
+  if (geoWanted() && geo.state !== 'denied') {
+    parts.push(s?.heading != null ? `Camera pointing ${Math.round((s.heading + declination() + 360) % 360)}° ${declination() ? 'true' : 'magnetic'}, ${s.pitch >= 0 ? 'up' : 'down'} ${Math.abs(s.pitch).toFixed(0)}°.`
+      : geo.state === 'off' ? '' : 'No compass reading yet.');
+  }
+  $('geoStatus').textContent = parts.join(' ');
+}
+
 // ---------- camera ----------
 const cam = { stream: null, label: '', w: 0, h: 0, wake: null };
 
@@ -110,6 +148,7 @@ async function startCamera() {
   el.video.srcObject = cam.stream;
   await el.video.play().catch(() => {});
   try { cam.wake = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
+  if (geoWanted()) geo.start();
   updateDistance();
   placeCrosshair();
 }
@@ -120,6 +159,7 @@ function stopCamera() {
   el.video.srcObject = null;
   cam.wake?.release().catch(() => {});
   cam.wake = null;
+  geo.stop();
   updateDistance();
 }
 
@@ -153,6 +193,7 @@ el.btnShoot.addEventListener('click', async () => {
     d: s.value, sd: s.sd, n: s.n, tilt,
     camKey: store.camKey(cam.label, Math.max(w, h), Math.min(w, h)),
     laser: laserPixel(laserOffset(), screenAngle(), w, h),
+    geo: geoWanted() ? geo.snapshot() : null,
     shapes: [],
   };
   await store.savePhoto(photo);
@@ -363,19 +404,21 @@ const m = {
   scale: 1, ox: 0, oy: 0, dpr: 1, cssW: 0, cssH: 0,
 };
 
-const planeShape = () => m.shapes.find((s) => s.type === 'plane' && !s.open && s.pts.length === 4) || null;
+const planeShape = () => planeOf(m.shapes);
 
-/**
- * Camera and surface for this photo: null until the camera is calibrated. The surface goes through the
- * laser point; its angle comes from the Plane rectangle if there is one, otherwise square on.
- */
+/** Camera and surface for the open photo (see photoGeom): null until the camera is calibrated. */
 function geom(tanHalf = store.getCalibration(m.photo.camKey)?.tanHalf) {
-  if (!tanHalf) return null;
-  const K = camera(m.photo.w, m.photo.h, tanHalf);
-  const ref = planeShape();
-  const n = ref ? normalFromQuad(ref.pts, K) : null;
-  const laser = m.photo.laser || { x: m.photo.w / 2, y: m.photo.h / 2 };
-  return { K, n, S: surface(K, laser, m.photo.d, n || undefined) };
+  return photoGeom(m.photo, m.shapes, tanHalf);
+}
+
+/** Short location text for a photo, or '' if none was recorded. */
+function geoText(p) {
+  const g = p.geo;
+  if (!g) return '';
+  const parts = [];
+  if (g.lat != null) parts.push(`${g.lat.toFixed(6)}, ${g.lon.toFixed(6)} ±${Math.round(g.acc)} m`);
+  if (g.heading != null) parts.push(`facing ${Math.round((g.heading + declination() + 360) % 360)}°${declination() ? '' : ' mag'}`);
+  return parts.join(' ');
 }
 
 async function openPhoto(photo) {
@@ -491,7 +534,9 @@ function draw() {
   const g = geom();
   if (m.photo.laser) drawLaserMark(ctx, toScr(m.photo.laser), 9);
   drawShapes(ctx, toScr, { lw: 2.5, r: 7, font: 14 }, g);
+  const loc = geoText(m.photo);
   el.info.innerHTML = `Laser <b>${m.photo.d.toFixed(2)} m</b> ±${(m.photo.sd ?? 0).toFixed(2)} · ${surfaceText(g)}`
+    + (loc ? ` · ${loc}` : '')
     + (g ? '' : ' · <span class="warn">Not calibrated: mark something of known size, then More › Calibrate</span>');
 }
 
@@ -710,7 +755,8 @@ $('btnExport').addEventListener('click', async () => {
   finishOpen();
   const { w, h } = m.photo;
   const k = Math.max(w, h) / 1000;
-  const footer = Math.round(36 * k);
+  const loc = geoText(m.photo);
+  const footer = Math.round((loc ? 60 : 36) * k);
   const c = document.createElement('canvas');
   c.width = w; c.height = h + footer;
   const ctx = c.getContext('2d');
@@ -723,17 +769,26 @@ $('btnExport').addEventListener('click', async () => {
   ctx.fillStyle = '#1b1f24'; ctx.fillRect(0, h, w, footer);
   ctx.fillStyle = '#fff'; ctx.font = `${16 * k}px system-ui, sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const when = new Date(m.photo.time).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' });
-  ctx.fillText(`${when}  ·  laser ${m.photo.d.toFixed(2)} m  ·  ${planeShape() ? surfaceText(g) : 'flat surface square to camera assumed'}${g ? '' : '  ·  NOT CALIBRATED'}`, 12 * k, h + footer / 2);
+  const line1 = `${when}  ·  laser ${m.photo.d.toFixed(2)} m  ·  ${planeShape() ? surfaceText(g) : 'flat surface square to camera assumed'}${g ? '' : '  ·  NOT CALIBRATED'}`;
+  if (loc) {
+    ctx.fillText(line1, 12 * k, h + footer * 0.3);
+    ctx.fillText(`camera at ${loc}`, 12 * k, h + footer * 0.72);
+  } else ctx.fillText(line1, 12 * k, h + footer / 2);
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
-  const name = `spike-${new Date(m.photo.time).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.jpg`;
-  const file = new File([blob], name, { type: 'image/jpeg' });
+  await saveFile(blob, `${photoStem(m.photo)}-marked.jpg`, 'image/jpeg');
+});
+
+/** Offer a file through the share sheet (Drive, email, …), or download it if sharing is not possible. */
+async function saveFile(blob, name, type) {
+  const file = new File([blob], name, { type });
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return; } catch (err) { if (err.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (err) { if (err.name === 'AbortError') return false; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-});
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
 
 // ---------- gallery ----------
 let thumbUrls = [];
@@ -747,14 +802,72 @@ async function renderGallery() {
     thumbUrls.push(url);
     const b = document.createElement('button');
     b.className = 'thumb';
-    b.innerHTML = `<img src="${url}" alt=""><span>${new Date(p.time).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })} · ${p.d.toFixed(2)} m · ${p.shapes?.length || 0}</span>`;
+    b.innerHTML = `<img src="${url}" alt=""><span>${new Date(p.time).toLocaleString('en-AU', { dateStyle: 'short', timeStyle: 'short' })} · ${p.d.toFixed(2)} m · ${p.shapes?.length || 0}${p.geo?.lat != null ? ' · GPS' : ''}</span>`;
     b.addEventListener('click', () => openPhoto(p));
     el.gallery.appendChild(b);
   }
+  renderBackupNote(photos);
 }
+
+async function renderBackupNote(photos) {
+  const parts = [`${photos.length} photo${photos.length === 1 ? '' : 's'}`];
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  if (est?.usage) parts.push(`${(est.usage / 1e6).toFixed(0)} MB on this phone`);
+  const last = +store.getSetting('lastBackup', 0);
+  const since = photos.filter((p) => p.time > last).length;
+  parts.push(last ? `last backup ${new Date(last).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}${since ? `, ${since} new since` : ''}` : 'never backed up');
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  if (!persisted) parts.push('Chrome may clear these if the phone runs short of space');
+  $('backupNote').textContent = `${parts.join(' · ')}.`;
+  $('backupNote').classList.toggle('warn', photos.length > 0 && (!last || since > 0));
+}
+
+const busy = (btn, text) => { const old = btn.textContent; btn.disabled = true; btn.textContent = text; return () => { btn.disabled = false; btn.textContent = old; }; };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+$('btnCsv').addEventListener('click', async () => {
+  const photos = await store.listPhotos();
+  if (!photos.length) { toast('No photos to export.'); return; }
+  const csv = measurementsCsv(photos, { declination: declination() });
+  await saveFile(new Blob([csv], { type: 'text/csv' }), `spike-measurements-${today()}.csv`, 'text/csv');
+});
+
+$('btnBackup').addEventListener('click', async (e) => {
+  const done = busy(e.currentTarget, 'Packing…');
+  try {
+    const { blob, count } = await buildBackup({ declination: declination() });
+    if (!count && !confirm('There are no photos. Back up the calibrations and laser alignment only?')) return;
+    const at = Date.now();
+    if (await saveFile(blob, `spike-backup-${today()}.zip`, 'application/zip')) {
+      store.setSetting('lastBackup', String(at));
+      toast(`Backup of ${count} photo${count === 1 ? '' : 's'} (${(blob.size / 1e6).toFixed(0)} MB) handed over. Check it arrived before deleting anything.`, 7000);
+    }
+  } catch (err) { toast(`Backup failed: ${err.message}`, 8000); } finally { done(); renderGallery(); }
+});
+
+$('btnRestore').addEventListener('click', () => $('restoreFile').click());
+$('restoreFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  const done = busy($('btnRestore'), 'Restoring…');
+  try {
+    const r = await restoreBackup(f);
+    if (r.settings.declination != null && store.getSetting('declination', '') === '' && r.settings.declination !== 0) {
+      store.setSetting('declination', String(r.settings.declination));
+    }
+    toast(`Restored ${r.added} photo${r.added === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} already here)` : ''}`
+      + `${r.missing ? `, ${r.missing} missing from the ZIP` : ''}`
+      + `${r.calibrations ? `, ${r.calibrations} calibration${r.calibrations === 1 ? '' : 's'}` : ''}`
+      + `${r.laser ? `, ${r.laser} laser alignment${r.laser === 1 ? '' : 's'}` : ''}.`, 7000);
+  } catch (err) { toast(`Restore failed: ${err.message}`, 8000); } finally { done(); renderGallery(); }
+});
 
 // ---------- settings ----------
 async function renderSettings() {
+  $('geoOn').checked = geoWanted();
+  $('declination').value = store.getSetting('declination', '');
+  renderGeoStatus();
   el.diag.textContent = diagLines.join('\n') || '(no data yet: connect the Spike)';
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
   const current = store.getSetting('camera', '');
@@ -772,6 +885,13 @@ async function renderSettings() {
       + `${lasers[k].d ? ` · aligned at ${lasers[k].d.toFixed(1)} m` : ''} · ${new Date(lasers[k].at).toLocaleDateString('en-AU')}</li>`).join('')
     : '<li class="muted">Not aligned: the crosshair is at the image centre.</li>';
 }
+$('geoOn').addEventListener('change', (e) => { store.setSetting('geo', e.target.checked ? '1' : '0'); renderGps(); renderGeoStatus(); });
+$('declination').addEventListener('change', (e) => {
+  const v = parseFloat(e.target.value);
+  if (e.target.value.trim() !== '' && !(Number.isFinite(v) && Math.abs(v) <= 90)) { toast('Declination is degrees, between -90 and 90 (east positive).'); return; }
+  store.setSetting('declination', e.target.value.trim() === '' ? '' : String(v));
+  renderGps(); renderGeoStatus();
+});
 $('btnAlign').addEventListener('click', () => { show('viewCamera'); enterAlign(); });
 $('btnClearLaser').addEventListener('click', () => {
   if (confirm('Reset the laser alignment for every camera?')) { localStorage.removeItem('spike.laser'); renderSettings(); }
@@ -791,6 +911,9 @@ if ('serviceWorker' in navigator) {
   });
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+// Ask Chrome not to clear photos when space runs low (granted silently once the app is installed).
+navigator.storage?.persist?.().catch(() => {});
+renderGps();
 if (!SpikeLink.supported()) toast('Web Bluetooth is not available in this browser. Use Chrome on Android.', 8000);
 show('viewCamera');
-if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign };
+if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign, geo, renderGallery };
