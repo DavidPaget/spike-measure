@@ -55,9 +55,9 @@ spike.addEventListener('power', (e) => {
   const { usb, volts } = e.detail;
   lastPower = e.detail;
   el.power.textContent = usb ? 'USB' : `${volts.toFixed(1)} V`;
-  // On 13 Dec 2026 the laser had stopped at 3.6 V on battery, so warn from 3.7 V.
-  el.power.classList.toggle('warn', !usb && volts < 3.7);
-  el.power.title = !usb && volts < 3.7 ? 'Battery low: the laser stops reporting at about 3.6 V' : '';
+  // The laser still worked at 3.4 V; the cut-off is not known, so this is only a "charge soon" hint.
+  el.power.classList.toggle('warn', !usb && volts < 3.5);
+  el.power.title = !usb && volts < 3.5 ? 'Spike battery low: charge it soon' : '';
 });
 spike.addEventListener('sentence', (e) => {
   diagLines.push(`${e.detail.ok ? ' ' : '!'} ${e.detail.raw}`);
@@ -80,7 +80,7 @@ function updateDistance() {
   el.distance.dataset.stable = ok;
   if (spike.state !== 'connected') el.distance.textContent = '– m';
   else if (ok) el.distance.textContent = `${s.value.toFixed(2)} m`;
-  else if (Date.now() - lastLaserAt > 3000) el.distance.textContent = lastPower && !lastPower.usb && lastPower.volts < 3.7 ? 'Charge Spike' : 'No laser';
+  else if (Date.now() - lastLaserAt > 3000) el.distance.textContent = 'Laser off'; // press the Spike's button
   else el.distance.textContent = s.last != null && s.last < 250 ? `${s.last.toFixed(2)} m…` : 'No target';
   el.btnShoot.disabled = !(ok && cam.stream);
 }
@@ -267,10 +267,8 @@ function renderAlign() {
     de.textContent = spike.state === 'connecting' ? 'Connecting…' : 'Not connected';
     note.textContent = 'Tap Connect Spike at the top of the screen.';
   } else if (age > 3) {
-    de.textContent = 'No readings';
-    note.textContent = lastPower && !lastPower.usb && lastPower.volts < 3.7
-      ? `Spike battery is at ${lastPower.volts.toFixed(1)} V, too low for the laser. Charge it or plug it in.`
-      : 'Connected, but the laser is not reporting. Check it is switched on.';
+    de.textContent = 'Laser off';
+    note.textContent = 'Press the button on the Spike to turn the laser on (needed after every connect, and again if it stops).';
   } else if (!st?.split) {
     de.textContent = `${last.toFixed(2)} m`;
     note.textContent = 'Pan slowly across the edge until it flips to FAR.';
@@ -340,7 +338,7 @@ for (const b of document.querySelectorAll('.dpad button')) {
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stop);
 }
-setInterval(() => { if (align.on) renderAlign(); }, 1000); // so 'No readings' appears when the stream stops
+setInterval(() => { if (align.on) renderAlign(); }, 1000); // so 'Laser off' appears when the stream stops
 $('alignReset').addEventListener('click', () => { align.dev = { x: 0, y: 0 }; align.adj = {}; align.flips = {}; placeCrosshair(); renderAlign(); });
 $('alignCancel').addEventListener('click', exitAlign);
 $('alignSave').addEventListener('click', () => {
@@ -678,7 +676,15 @@ $('btnCalibrate').addEventListener('click', () => {
   const fov = tanHalf ? fovDegrees(tanHalf) : NaN;
   if (!(fov >= 20 && fov <= 120)) { toast(`That gives ${Number.isFinite(fov) ? `a ${fov.toFixed(0)}°` : 'no sensible'} field of view. Check the size you entered and the corners.`, 6000); return; }
   store.setCalibration(m.photo.camKey, { tanHalf, fov, at: Date.now(), photo: m.photo.id, mm: real.map((v) => Math.round(v * 1000)).join(' × '), d: m.photo.d, method: shape.type });
-  toast(`Calibrated: ${fov.toFixed(1)}° across the long side.${shape.type === 'line' ? ' A Plane rectangle of known size allows for the camera angle and is more accurate.' : ''}`, 6000);
+  if (shape.type === 'line') {
+    toast(`Calibrated: ${fov.toFixed(1)}° across the long side. A Plane rectangle of known size allows for the camera angle and is more accurate.`, 7000);
+  } else {
+    // One setting cannot make both sides exact when the corner taps disagree; say what it settled on.
+    const [w, h] = predict(tanHalf);
+    const gap = Math.abs(w / real[0] - h / real[1]) * 100;
+    toast(`Calibrated: ${fov.toFixed(1)}°. The rectangle now reads ${fmtLen(w)} × ${fmtLen(h)}, the best one setting can do.`
+      + (gap > 1 ? ` The ${gap.toFixed(0)}% gap between the sides comes from the corner taps and the angle: zoom in on each corner, and use a bigger rectangle nearer square on.` : ''), 9000);
+  }
   draw();
 });
 
