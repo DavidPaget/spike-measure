@@ -124,7 +124,7 @@ export const photoStem = (p) => `spike-${localStamp(p.time, '_')}-${p.id.slice(0
 const CSV_COLUMNS = [
   'photo_file', 'taken_local', 'taken_utc', 'laser_m', 'laser_sd_m',
   'latitude', 'longitude', 'gps_accuracy_m', 'altitude_m', 'gps_fix_age_s',
-  'camera_heading_deg', 'heading_north', 'camera_pitch_deg', 'target_latitude', 'target_longitude', 'target_rise_m',
+  'camera_heading_deg', 'heading_north', 'compass_accuracy_deg', 'camera_pitch_deg', 'target_latitude', 'target_longitude', 'target_rise_m',
   'calibrated', 'surface', 'shape_no', 'shape', 'length_m', 'width_m', 'height_m', 'area_m2', 'perimeter_m',
 ];
 
@@ -152,7 +152,7 @@ export function measurementsCsv(photos, { calibrations = store.getCalibrations()
     const base = [
       `${photoStem(p)}.jpg`, localStamp(p.time), new Date(p.time).toISOString(), fix(p.d, 3), fix(p.sd, 3),
       fix(geo.lat, 7), fix(geo.lon, 7), fix(geo.acc, 1), fix(geo.alt, 1), geo.fixAge,
-      fix(hdg, 1), geo.heading == null ? null : declination ? 'true (declination applied)' : 'magnetic', fix(geo.pitch, 1),
+      fix(hdg, 1), geo.heading == null ? null : declination ? 'true (declination applied)' : 'magnetic', fix(geo.headingAcc, 0), fix(geo.pitch, 1),
       fix(tgt?.lat, 7), fix(tgt?.lon, 7), fix(tgt?.rise, 2),
       g ? 'yes' : 'no', surf,
     ];
