@@ -1,7 +1,8 @@
 // Spike by ikeGPS over Web Bluetooth. Protocol notes: ../PROTOCOL.md
 //
 // The Spike streams NMEA-style ASCII sentences ($TYPE,f1,f2*CS\r\n) as 20-byte
-// notifications on STREAM_CHAR as soon as notifications are on. No command needed.
+// notifications on STREAM_CHAR as soon as notifications are on; the laser itself must be switched on
+// (button, or LASER_ON below).
 //   $L,status,metres   laser distance, ~2 Hz (random huge values when there is no target)
 //   $B,usb,volts       power (usb 1 = on external power)
 //   $C,...             motion sensors (field meanings unconfirmed, not used)
@@ -10,6 +11,18 @@
 export const SERVICE = '38ec78d6-0000-4c20-a219-0fc9bafc1aff';
 export const STREAM_CHAR = '38ec78d6-0002-4c20-a219-0fc9bafc1aff';
 export const NAME_CHAR = '38ec78d6-0003-4c20-a219-0fc9bafc1aff';
+export const CMD_CHAR = '38ec78d6-0001-4c20-a219-0fc9bafc1aff';
+
+/** Wrap a command in the Spike's sentence format: $BODY*XX with XX the XOR of BODY, then CR LF. */
+export function sentence(body) {
+  let x = 0;
+  for (const ch of body) x ^= ch.charCodeAt(0);
+  return `$${body}*${x.toString(16).toUpperCase().padStart(2, '0')}\r\n`;
+}
+// The laser starts off after the Spike is switched on. "$L,1" on the command channel turns it on, as the
+// button does (tested 13 Dec 2026: reply "$L,OK", then laser readings within a second). It stays on across
+// reconnects. What other values do, and whether "$L,0" turns it off, is untested.
+export const LASER_ON = sentence('L,1');
 
 export function checksumOk(line) {
   if (!line.startsWith('$')) return false;
@@ -138,11 +151,15 @@ export class SpikeLink extends EventTarget {
         const svc = await server.getPrimaryService(SERVICE);
         const stream = await svc.getCharacteristic(STREAM_CHAR);
         this.nameChar = await svc.getCharacteristic(NAME_CHAR).catch(() => null);
+        this.cmdChar = await svc.getCharacteristic(CMD_CHAR).catch(() => null);
         stream.addEventListener('characteristicvaluechanged', this.onNotify);
         await stream.startNotifications();
         this.parser = new SentenceParser();
+        this.lastLaser = 0;
+        this.lastLaserCmd = 0;
         this.startKeepAlive();
         this.setState('connected', this.device.name || 'Spike');
+        setTimeout(() => this.ensureLaser(), 1500); // give an already-on laser a moment to report first
         return;
       } catch (err) {
         this.setState('connecting', `retrying: ${err.message}`);
@@ -151,12 +168,29 @@ export class SpikeLink extends EventTarget {
     }
   }
 
-  // A read every 2 s kept the link up for 4 minutes in testing.
+  // A read every 2 s kept the link up for 4 minutes in testing. The same tick turns the laser back on
+  // if it has gone quiet (switched off by its button, or just after power-on).
   startKeepAlive() {
     clearInterval(this.keepTimer);
     this.keepTimer = setInterval(() => {
-      if (this.nameChar && this.device?.gatt.connected) this.nameChar.readValue().catch(() => {});
+      if (!this.device?.gatt.connected) return;
+      if (this.ensureLaser()) return; // one GATT operation per tick
+      if (this.nameChar) this.nameChar.readValue().catch(() => {});
     }, 2000);
+  }
+
+  /** Send the laser-on command if no reading for 4 s, at most every 8 s. Returns true if it wrote. */
+  ensureLaser() {
+    const now = Date.now();
+    if (!this.cmdChar || !this.device?.gatt.connected) return false;
+    if (now - this.lastLaser < 4000 || now - this.lastLaserCmd < 8000) return false;
+    this.lastLaserCmd = now;
+    const data = new TextEncoder().encode(LASER_ON);
+    const write = this.cmdChar.writeValueWithoutResponse
+      ? this.cmdChar.writeValueWithoutResponse(data) : this.cmdChar.writeValue(data);
+    write.catch(() => { this.lastLaserCmd = 0; }); // busy: try again next tick
+    this.dispatchEvent(new CustomEvent('laser-cmd'));
+    return true;
   }
 
   handleDisconnect() {
@@ -180,7 +214,10 @@ export class SpikeLink extends EventTarget {
       if (!s.ok) continue;
       if (s.type === 'L') {
         const d = parseFloat(s.fields[1]);
-        if (Number.isFinite(d)) this.dispatchEvent(new CustomEvent('distance', { detail: { d, status: s.fields[0] } }));
+        if (Number.isFinite(d)) {
+          this.lastLaser = Date.now();
+          this.dispatchEvent(new CustomEvent('distance', { detail: { d, status: s.fields[0] } }));
+        }
       } else if (s.type === 'B') {
         this.dispatchEvent(new CustomEvent('power', { detail: { usb: s.fields[0] === '1', volts: parseFloat(s.fields[1]) } }));
       }

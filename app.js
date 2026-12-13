@@ -268,7 +268,7 @@ function renderAlign() {
     note.textContent = 'Tap Connect Spike at the top of the screen.';
   } else if (age > 3) {
     de.textContent = 'Laser off';
-    note.textContent = 'Press the button on the Spike to turn the laser on (needed after every connect, and again if it stops).';
+    note.textContent = 'Turning the laser on… If it stays off, press the button on the Spike.';
   } else if (!st?.split) {
     de.textContent = `${last.toFixed(2)} m`;
     note.textContent = 'Pan slowly across the edge until it flips to FAR.';
