@@ -22,6 +22,9 @@ button:disabled { opacity: 0.4; }
 @keyframes blink { 50% { opacity: 0.2; } }
 .power { font-size: 13px; color: var(--muted); }
 .power.warn { color: var(--warn); }
+.gps { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.gps.ok { color: var(--ok); }
+.gps.warn { color: var(--warn); }
 .dist { margin-left: auto; font: 700 26px/1 ui-monospace, monospace; color: var(--muted); }
 .dist[data-stable="true"] { color: var(--ok); }
 
@@ -111,6 +114,13 @@ select { width: 100%; font: inherit; padding: 10px; border-radius: 10px; backgro
 .cal li { margin-bottom: 8px; word-break: break-all; }
 .diag { background: #0f1215; padding: 10px; border-radius: 10px; font-size: 11px; min-height: 120px; white-space: pre-wrap; }
 .pad { padding: 12px; }
+.actions { display: flex; gap: 6px; margin-bottom: 6px; }
+.actions button { flex: 1; padding: 10px 4px; }
+.small { font-size: 12px; margin: 4px 0 10px; }
+.check { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; }
+.check input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; }
+.field { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+.field input { width: 90px; font: inherit; padding: 8px; border-radius: 10px; border: 0; background: var(--panel); color: var(--text); }
 
 .toast { position: fixed; left: 12px; right: 12px; bottom: calc(110px + env(safe-area-inset-bottom)); z-index: 20;
   background: #000d; padding: 12px 14px; border-radius: 12px; text-align: center; }

@@ -13,6 +13,7 @@
   <header id="bar">
     <button id="btnSpike" class="pill" data-state="disconnected"><span class="dot"></span><span id="spikeText">Connect Spike</span></button>
     <span id="power" class="power"></span>
+    <span id="gps" class="gps hidden"></span>
     <span id="distance" class="dist" data-stable="false">– m</span>
   </header>
 
@@ -77,6 +78,13 @@
 
     <section id="viewGallery" class="view page">
       <div class="page-head"><button data-go="viewCamera">‹ Camera</button><h1>Photos</h1></div>
+      <div class="actions">
+        <button id="btnCsv">Export CSV</button>
+        <button id="btnBackup" class="primary">Back up all</button>
+        <button id="btnRestore">Restore</button>
+        <input id="restoreFile" type="file" accept=".zip,application/zip" class="hidden">
+      </div>
+      <p id="backupNote" class="muted small"></p>
       <div id="galleryGrid" class="grid"></div>
     </section>
 
@@ -93,6 +101,17 @@
         Then More › Calibrate and enter its width and height (first side you tapped, then the second). This allows for the
         camera being at an angle. A single Line of known length also works, but only if the photo was square on.</p>
       <button id="btnClearCal" class="danger">Clear calibrations</button>
+
+      <h2>Location</h2>
+      <label class="check"><input type="checkbox" id="geoOn"> Record GPS position and compass direction with each photo</label>
+      <label class="field">Magnetic declination
+        <input id="declination" type="number" step="0.1" inputmode="decimal" placeholder="0"> ° east</label>
+      <p id="geoStatus" class="muted"></p>
+      <p class="muted">The phone's position and the direction the camera points are saved with each photo, and go into the
+        CSV with an approximate position for the laser target (the laser distance along that direction). The compass reads
+        magnetic north; enter the local declination to get true north (about &minus;1° in Perth, +12° in Sydney; negative is west).
+        Stay clear of vehicles and steel, and wave the phone in a figure-of-eight if the heading looks wrong.
+        Target positions are only as good as the compass: 5° out is about 0.9&nbsp;m at 10&nbsp;m.</p>
 
       <h2>Laser alignment</h2>
       <ul id="laserList" class="cal"></ul>
