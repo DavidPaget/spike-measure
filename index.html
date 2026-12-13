@@ -7,6 +7,7 @@
   <title>Spike Measure</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-view="viewCamera">
@@ -92,7 +93,8 @@
       <div class="page-head"><button data-go="viewCamera">‹ Camera</button><h1>Settings</h1></div>
       <h2>Camera</h2>
       <select id="camSelect"></select>
-      <p class="muted">Use the main 1× back camera. Each camera needs its own calibration.</p>
+      <p class="muted">Use the main 1× back camera. Each camera needs its own calibration. On an iPhone choose
+        <b>Back Camera</b>, not Dual, Dual Wide or Triple: those swap lenses as you move closer, which breaks the calibration.</p>
 
       <h2>Calibration</h2>
       <ul id="calList" class="cal"></ul>

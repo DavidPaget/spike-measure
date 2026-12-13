@@ -7,6 +7,13 @@ distance with each photo, and turns pixels into metres using a one-off calibrati
 Open it at https://davidpaget.github.io/spike-measure/ in Chrome on Android, then add it to
 the home screen.
 
+**iPhone:** Safari cannot use Bluetooth, so open the same address in the Bluefy browser app
+(App Store), which can. Needs iOS 16.4 or later. Tap once after opening and allow motion access, or
+the level and compass stay off. Use the plain *Back Camera* (the app picks it when it can): the
+combined Dual/Triple cameras swap lenses as you move closer, which breaks the calibration. Without
+Bluefy the app still opens in Safari for viewing photos, exporting and backups, but cannot take
+measurements. iPhone support has been tested in an emulator only, not yet on an iPhone.
+
 Measurements assume a flat surface square to the camera, at the laser distance, unless a Plane
 rectangle sets the angle. Photos and calibration stay on the phone until you back them up.
 

@@ -4,6 +4,7 @@ import { fovDegrees, dist, centroid, fmtLen, fmtArea, deviceToScreen, screenToDe
 import * as store from './store.js';
 import { GeoTracker, targetPosition } from './geo.js';
 import { buildBackup, restoreBackup, measurementsCsv, photoStem } from './backup.js';
+import * as platform from './platform.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -68,7 +69,7 @@ spike.addEventListener('sentence', (e) => {
 });
 
 el.btnSpike.addEventListener('click', async () => {
-  if (!SpikeLink.supported()) { toast('This browser has no Web Bluetooth. Use Chrome on Android.'); return; }
+  if (!platform.hasBluetooth()) { toast(platform.noBluetoothMessage(), 8000); return; }
   if (spike.state === 'connected' || spike.state === 'connecting') {
     if (confirm('Disconnect the Spike?')) spike.disconnect();
     return;
@@ -114,10 +115,14 @@ function renderGeoStatus() {
   const s = geo.snapshot();
   const parts = [];
   if (!geoWanted()) parts.push('Off.');
-  else if (geo.state === 'denied') parts.push('Location permission is blocked: allow it for this site in Chrome (padlock › Permissions).');
+  else if (geo.state === 'denied') parts.push(platform.isIOS
+    ? 'Location permission is blocked: allow it in the iPhone Settings app (Privacy & Security › Location Services, for Safari Websites or Bluefy).'
+    : 'Location permission is blocked: allow it for this site in Chrome (padlock › Permissions).');
   else if (s?.lat != null) parts.push(`Now: ${s.lat.toFixed(6)}, ${s.lon.toFixed(6)} ±${Math.round(s.acc)} m.`);
   else parts.push(geo.state === 'off' ? 'Starts with the camera.' : 'Waiting for a GPS fix…');
-  if (geoWanted() && geo.state !== 'denied') {
+  if (geoWanted() && platform.motionPermission === 'denied') parts.push('Compass blocked: motion access was refused (close and reopen the page to be asked again).');
+  else if (geoWanted() && platform.motionPermission === 'prompt') parts.push('Tap anywhere to allow motion and compass.');
+  else if (geoWanted() && geo.state !== 'denied') {
     parts.push(s?.heading != null ? `Camera pointing ${Math.round((s.heading + declination() + 360) % 360)}° ${declination() ? 'true' : 'magnetic'}, ${s.pitch >= 0 ? 'up' : 'down'} ${Math.abs(s.pitch).toFixed(0)}°.`
       : geo.state === 'off' ? '' : 'No compass reading yet.');
   }
@@ -125,7 +130,7 @@ function renderGeoStatus() {
 }
 
 // ---------- camera ----------
-const cam = { stream: null, label: '', w: 0, h: 0, wake: null };
+const cam = { stream: null, label: '', w: 0, h: 0, wake: null, autoPicked: false };
 
 async function startCamera() {
   if (cam.stream) return;
@@ -142,6 +147,19 @@ async function startCamera() {
     return;
   }
   const track = cam.stream.getVideoTracks()[0];
+  // iPhones with two or three back cameras offer a combined camera that swaps lenses as you move closer,
+  // which would break the calibration. Switch once to the plain "Back Camera" (the main 1× lens).
+  if (platform.isIOS && !deviceId && !cam.autoPicked) {
+    cam.autoPicked = true;
+    const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const plain = devs.find((d) => d.kind === 'videoinput' && /^back camera$/i.test(d.label));
+    if (plain && plain.label !== track.label) {
+      cam.stream.getTracks().forEach((t) => t.stop());
+      cam.stream = null;
+      store.setSetting('camera', plain.deviceId);
+      return startCamera();
+    }
+  }
   const caps = track.getCapabilities?.() || {};
   if (caps.zoom) await track.applyConstraints({ advanced: [{ zoom: 1 }] }).catch(() => {}); // calibration assumes 1x
   cam.label = track.label;
@@ -167,6 +185,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopCamera();
   else if (document.body.dataset.view === 'viewCamera') startCamera();
 });
+
+// iOS gives no motion or compass readings until asked from a tap: ask on the first tap anywhere.
+document.addEventListener('click', () => {
+  if (platform.motionPermission !== 'prompt') return;
+  platform.requestMotionPermission().then((r) => {
+    if (r === 'denied') toast('Motion and compass access was refused, so the level and camera direction will not work. Close and reopen the page to be asked again.', 8000);
+    renderGps();
+  });
+}, true);
+// Stop iOS zooming the whole page when pinching a photo.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // Level: phone pitch away from upright (facing a wall) or flat (facing the floor or ceiling).
 let tilt = null;
@@ -914,6 +943,6 @@ if ('serviceWorker' in navigator) {
 // Ask Chrome not to clear photos when space runs low (granted silently once the app is installed).
 navigator.storage?.persist?.().catch(() => {});
 renderGps();
-if (!SpikeLink.supported()) toast('Web Bluetooth is not available in this browser. Use Chrome on Android.', 8000);
+if (!platform.hasBluetooth()) toast(platform.noBluetoothMessage(), 8000);
 show('viewCamera');
 if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign, geo, renderGallery };

@@ -1,7 +1,7 @@
 // Phone position and camera direction, recorded with each photo.
 //
-// Position comes from the Geolocation API (GPS on Android). Direction comes from 'deviceorientationabsolute'
-// (Chrome on Android), which is referenced to MAGNETIC north. Add the local magnetic declination for true
+// Position comes from the Geolocation API (GPS). Direction comes from 'deviceorientationabsolute' on Android,
+// or 'deviceorientation' plus webkitCompassHeading on iPhone (see iosAbsoluteAlpha). Both are MAGNETIC north. Add the local magnetic declination for true
 // north: about -1° in Perth, +12° in Sydney (Geoscience Australia publishes a calculator).
 // The phone compass is easily thrown by steel and vehicles, and needs a figure-of-eight to calibrate.
 
@@ -23,6 +23,25 @@ export function cameraDirection(alpha, beta, gamma) {
   const u = -Math.cos(b) * Math.cos(g);
   const h = Math.hypot(e, n);
   return { heading: h < 1e-6 ? null : (deg(Math.atan2(e, n)) + 360) % 360, pitch: deg(Math.asin(Math.max(-1, Math.min(1, u)))) };
+}
+
+/**
+ * iOS gives alpha from an arbitrary starting direction, and the compass separately as webkitCompassHeading.
+ * That heading follows the top of the phone while it is nearer flat, and the back camera while it is nearer
+ * upright, as the Compass app does. Comparing it with the same axis worked out from the relative angles gives
+ * the turn between the two, so alpha can be referenced to magnetic north and the rest works as on Android.
+ * ASSUMPTION, still to be checked on an iPhone against a known bearing: the switch between the axes is at 45°.
+ */
+export function iosAbsoluteAlpha(alpha, beta, gamma, compass) {
+  const cam = cameraDirection(alpha, beta, gamma);
+  let ref;
+  if (cam.heading != null && Math.abs(cam.pitch) < 45) ref = cam.heading;
+  else {
+    const [a, b] = [rad(alpha), rad(beta)];
+    ref = (deg(Math.atan2(-Math.cos(b) * Math.sin(a), Math.cos(a) * Math.cos(b))) + 360) % 360; // top of the phone
+  }
+  const offset = compass - ref; // add to a relative heading to get magnetic; alpha turns the other way
+  return (((alpha - offset) % 360) + 360) % 360;
 }
 
 /** The point `metres` away along `bearing` (degrees from true north) on a sphere. */
@@ -58,7 +77,7 @@ export class GeoTracker extends EventTarget {
     super();
     this.state = 'off';
     this.fix = null; // { lat, lon, acc, alt, altAcc, at }
-    this.dir = null; // { heading, pitch, at }
+    this.dir = null; // { heading, pitch, acc, at }
     this.watchId = null;
     this.sm = null; // smoothed camera axis
     this.absolute = 'ondeviceorientationabsolute' in window;
@@ -103,9 +122,15 @@ export class GeoTracker extends EventTarget {
 
   handleOrientation(e) {
     if (e.alpha == null || e.beta == null || e.gamma == null) return;
-    if (!this.absolute && !e.absolute) return; // relative angles have no north
+    let alpha = e.alpha, acc = null;
+    if (!this.absolute && !e.absolute) {
+      // iPhone: relative alpha plus a separate compass reading. Without a compass there is no north.
+      if (e.webkitCompassHeading == null || !(e.webkitCompassAccuracy >= 0)) return;
+      alpha = iosAbsoluteAlpha(e.alpha, e.beta, e.gamma, e.webkitCompassHeading);
+      acc = e.webkitCompassAccuracy;
+    }
     // Smooth the camera axis as a vector, so the heading does not jitter or jump across 0°/360°.
-    const a = rad(e.alpha), b = rad(e.beta), g = rad(e.gamma);
+    const a = rad(alpha), b = rad(e.beta), g = rad(e.gamma);
     const v = [
       -(Math.cos(a) * Math.sin(g) + Math.sin(a) * Math.sin(b) * Math.cos(g)),
       Math.cos(a) * Math.sin(b) * Math.cos(g) - Math.sin(a) * Math.sin(g),
@@ -119,6 +144,7 @@ export class GeoTracker extends EventTarget {
     this.dir = {
       heading: h < 1e-3 ? null : (deg(Math.atan2(x, y)) + 360) % 360,
       pitch: deg(Math.atan2(z, h)),
+      acc,
       at: Date.now(),
     };
     if (prev == null || this.dir.heading == null || Math.abs(this.dir.heading - prev) > 0.5) this.emit();
@@ -132,7 +158,7 @@ export class GeoTracker extends EventTarget {
     return {
       lat: fix?.lat ?? null, lon: fix?.lon ?? null, acc: fix?.acc ?? null,
       alt: fix?.alt ?? null, altAcc: fix?.altAcc ?? null, fixAge: fix ? Math.round((now - fix.at) / 1000) : null,
-      heading: dir?.heading ?? null, pitch: dir?.pitch ?? null, north: 'magnetic',
+      heading: dir?.heading ?? null, pitch: dir?.pitch ?? null, headingAcc: dir?.acc ?? null, north: 'magnetic',
     };
   }
 }
