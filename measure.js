@@ -76,3 +76,97 @@ export function laserPixel(offset, angle, w, h) {
   const L = Math.max(w, h);
   return { x: w / 2 + s.x * L, y: h / 2 + s.y * L };
 }
+
+// ---------- Perspective ----------
+// Pinhole camera: focal length f px from the calibrated field of view, principal point at the image centre.
+// A ray through image point p is ((x-cx)/f, (y-cy)/f, 1). The laser gives one 3D point; the surface's
+// orientation comes from a rectangle tapped on it (its two pairs of sides meet at vanishing points, and
+// the directions to those points lie in the plane). With no rectangle the surface is taken as square on.
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => Math.hypot(a[0], a[1], a[2]);
+const unit = (a) => { const n = norm(a); return [a[0] / n, a[1] / n, a[2] / n]; };
+
+export function camera(w, h, tanHalf) {
+  return { f: Math.max(w, h) / 2 / tanHalf, cx: w / 2, cy: h / 2 };
+}
+export const ray = (p, K) => [(p.x - K.cx) / K.f, (p.y - K.cy) / K.f, 1];
+
+/** Unit normal of the plane holding the quadrilateral's 3D rectangle, or null if it is degenerate. */
+export function normalFromQuad(q, K) {
+  const h = (p) => [p.x, p.y, 1];
+  const vp = (a, b, c, d) => cross(cross(h(a), h(b)), cross(h(c), h(d))); // where line ab meets line cd
+  const dir = (v) => [(v[0] - K.cx * v[2]) / K.f, (v[1] - K.cy * v[2]) / K.f, v[2]];
+  const d1 = dir(vp(q[0], q[1], q[3], q[2]));
+  const d2 = dir(vp(q[1], q[2], q[0], q[3]));
+  const n = cross(d1, d2);
+  if (!(norm(n) > 0) || !Number.isFinite(norm(n))) return null;
+  const u = unit(n);
+  return u[2] < 0 ? [-u[0], -u[1], -u[2]] : u;
+}
+
+/** The surface: normal n (default square on), through the laser point at distance d along its ray. */
+export function surface(K, laserPx, d, n = [0, 0, 1]) {
+  const P = unit(ray(laserPx, K)).map((c) => c * d);
+  return { n, c: dot(n, P) };
+}
+
+export function toPlane(p, K, S) {
+  const r = ray(p, K);
+  const den = dot(S.n, r);
+  if (!(den > 1e-9)) return null; // ray parallel to or away from the surface
+  const t = S.c / den;
+  return [r[0] * t, r[1] * t, r[2] * t];
+}
+
+/** Real lengths/areas on the surface. Pixel coordinates are in full-resolution image space. */
+export function measure3D(shape, K, S) {
+  const X = shape.pts.map((p) => toPlane(p, K, S));
+  if (X.some((x) => !x)) return null;
+  const seg = (i, j) => norm(sub(X[j], X[i]));
+  let len = 0;
+  for (let i = 1; i < X.length; i++) len += seg(i - 1, i);
+  if (shape.type === 'line') return { length: len };
+  const closed = len + (X.length > 2 ? seg(X.length - 1, 0) : 0);
+  let a = [0, 0, 0];
+  for (let i = 0; i < X.length; i++) a = a.map((v, k) => v + cross(X[i], X[(i + 1) % X.length])[k]);
+  const out = { perimeter: closed, area: X.length > 2 ? norm(a) / 2 : 0 };
+  if (X.length === 4) { out.w = (seg(0, 1) + seg(3, 2)) / 2; out.h = (seg(1, 2) + seg(0, 3)) / 2; }
+  return out;
+}
+
+/** Turn and tilt of the surface away from square on, in degrees (positive: right side / bottom further away). */
+export function surfaceAngles(n) {
+  const deg = (r) => (r * 180) / Math.PI;
+  return { turn: deg(Math.atan2(-n[0], n[2])), tilt: deg(Math.atan2(-n[1], n[2])) };
+}
+
+/**
+ * Find tan(hfov/2) that makes `predict(tanHalf)` best match the real sizes. predict returns an array of
+ * measured lengths, real is the matching array. Lengths scale almost linearly with tanHalf, so a coarse
+ * scan then golden-section refinement over 20°-130° field of view is robust.
+ */
+export function solveTanHalf(predict, real) {
+  const err = (t) => {
+    const m = predict(t);
+    if (!m || m.some((v) => !Number.isFinite(v) || v <= 0)) return Infinity;
+    return m.reduce((s, v, i) => s + Math.log(v / real[i]) ** 2, 0);
+  };
+  const lo = Math.tan((20 * Math.PI) / 360), hi = Math.tan((130 * Math.PI) / 360);
+  let best = lo, be = Infinity;
+  for (let i = 0; i <= 400; i++) {
+    const t = lo + ((hi - lo) * i) / 400;
+    const e = err(t);
+    if (e < be) { be = e; best = t; }
+  }
+  let a = Math.max(lo, best - (hi - lo) / 400), b = Math.min(hi, best + (hi - lo) / 400);
+  const g = (Math.sqrt(5) - 1) / 2;
+  for (let i = 0; i < 60; i++) {
+    const c = b - g * (b - a), d = a + g * (b - a);
+    if (err(c) < err(d)) b = d; else a = c;
+  }
+  const t = (a + b) / 2;
+  return Number.isFinite(err(t)) ? t : null;
+}

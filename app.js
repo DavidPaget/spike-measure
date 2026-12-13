@@ -1,6 +1,6 @@
 import { SpikeLink, DistanceFilter, edgeState } from './spike.js';
-import { metresPerPixel, calibrate, fovDegrees, dist, shapeMeasure, centroid, fmtLen, fmtArea,
-  deviceToScreen, screenToDevice, laserPixel } from './measure.js';
+import { fovDegrees, dist, centroid, fmtLen, fmtArea, deviceToScreen, screenToDevice, laserPixel,
+  camera, normalFromQuad, surface, measure3D, surfaceAngles, solveTanHalf } from './measure.js';
 import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -365,10 +365,19 @@ const m = {
   scale: 1, ox: 0, oy: 0, dpr: 1, cssW: 0, cssH: 0,
 };
 
-function photoScale() {
-  const cal = store.getCalibration(m.photo.camKey);
-  if (!cal) return null;
-  return metresPerPixel(m.photo.d, cal.tanHalf, Math.max(m.photo.w, m.photo.h));
+const planeShape = () => m.shapes.find((s) => s.type === 'plane' && !s.open && s.pts.length === 4) || null;
+
+/**
+ * Camera and surface for this photo: null until the camera is calibrated. The surface goes through the
+ * laser point; its angle comes from the Plane rectangle if there is one, otherwise square on.
+ */
+function geom(tanHalf = store.getCalibration(m.photo.camKey)?.tanHalf) {
+  if (!tanHalf) return null;
+  const K = camera(m.photo.w, m.photo.h, tanHalf);
+  const ref = planeShape();
+  const n = ref ? normalFromQuad(ref.pts, K) : null;
+  const laser = m.photo.laser || { x: m.photo.w / 2, y: m.photo.h / 2 };
+  return { K, n, S: surface(K, laser, m.photo.d, n || undefined) };
 }
 
 async function openPhoto(photo) {
@@ -415,15 +424,22 @@ function label(ctx, text, x, y, size) {
   ctx.fillText(text, x, y);
 }
 
-function shapeText(shape, scale) {
+function shapeText(shape, g) {
   if (shape.type === 'line') {
     if (shape.pts.length < 2) return null;
-    return scale ? fmtLen(shapeMeasure(shape, scale).length) : `${Math.round(dist(...shape.pts))} px`;
+    if (!g) return `${Math.round(dist(...shape.pts))} px`;
+    const r = measure3D(shape, g.K, g.S);
+    return r ? fmtLen(r.length) : '–';
+  }
+  if (shape.type === 'plane') {
+    if (shape.open) return `Plane ${shape.pts.length}/4`;
+    const r = g && measure3D(shape, g.K, g.S);
+    return r ? `${fmtLen(r.w)} × ${fmtLen(r.h)}` : 'Plane';
   }
   if (shape.pts.length < 3) return null;
-  if (!scale) return `${shape.pts.length} pts`;
-  const r = shapeMeasure(shape, scale);
-  return `${fmtArea(r.area)} · P ${fmtLen(r.perimeter)}`;
+  if (!g) return `${shape.pts.length} pts`;
+  const r = measure3D(shape, g.K, g.S);
+  return r ? `${fmtArea(r.area)} · P ${fmtLen(r.perimeter)}` : '–';
 }
 
 /** Where the laser hit when the photo was taken: the distance applies to the surface at this point. */
@@ -438,20 +454,21 @@ function drawLaserMark(ctx, p, r) {
 }
 
 /** Draw shapes in a coordinate space given by map(); sizes in that space's pixels. */
-function drawShapes(ctx, map, { lw, r, font }, scale) {
+function drawShapes(ctx, map, { lw, r, font }, g) {
   for (const s of m.shapes) {
     const pts = s.pts.map(map);
     const sel = s === m.selected;
-    const colour = s.type === 'line' ? '#ffd400' : '#2ee6a8';
+    const colour = s.type === 'line' ? '#ffd400' : s.type === 'plane' ? '#4da3ff' : '#2ee6a8';
+    const closed = s.type !== 'line' && !s.open;
     if (s.type === 'area' && !s.open && pts.length > 2) {
       ctx.fillStyle = 'rgba(46,230,168,0.18)';
       ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill();
     }
-    ctx.setLineDash(s.open && s.type === 'area' ? [lw * 3, lw * 2] : []);
+    ctx.setLineDash((s.open && s.type !== 'line') || s.type === 'plane' ? [lw * 3, lw * 2] : []);
     for (const [stroke, width] of [['rgba(0,0,0,0.6)', lw + 2 * (lw / 2.5)], [sel ? '#fff' : colour, lw]]) {
       ctx.strokeStyle = stroke; ctx.lineWidth = width;
       ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      if (s.type === 'area' && !s.open) ctx.closePath();
+      if (closed) ctx.closePath();
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -459,7 +476,7 @@ function drawShapes(ctx, map, { lw, r, font }, scale) {
       ctx.fillStyle = sel ? '#fff' : colour; ctx.strokeStyle = '#000'; ctx.lineWidth = lw / 2;
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
-    const text = shapeText(s, scale);
+    const text = shapeText(s, g);
     if (text) {
       const c = s.type === 'line' ? { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 - font * 1.3 } : centroid(pts);
       label(ctx, text, c.x, c.y, font);
@@ -473,13 +490,18 @@ function draw() {
   ctx.setTransform(m.dpr, 0, 0, m.dpr, 0, 0);
   ctx.fillStyle = '#111'; ctx.fillRect(0, 0, m.cssW, m.cssH);
   ctx.drawImage(m.img, m.ox, m.oy, m.photo.w * m.scale, m.photo.h * m.scale);
-  const scale = photoScale();
+  const g = geom();
   if (m.photo.laser) drawLaserMark(ctx, toScr(m.photo.laser), 9);
-  drawShapes(ctx, toScr, { lw: 2.5, r: 7, font: 14 }, scale);
-  const cal = store.getCalibration(m.photo.camKey);
-  el.info.innerHTML = `Laser <b>${m.photo.d.toFixed(2)} m</b> ±${(m.photo.sd ?? 0).toFixed(2)}`
-    + (m.photo.tilt != null ? ` · tilt ${m.photo.tilt.toFixed(0)}°` : '')
-    + (cal ? '' : ' · <span class="warn">Not calibrated: draw a line on something of known length, then More › Calibrate</span>');
+  drawShapes(ctx, toScr, { lw: 2.5, r: 7, font: 14 }, g);
+  el.info.innerHTML = `Laser <b>${m.photo.d.toFixed(2)} m</b> ±${(m.photo.sd ?? 0).toFixed(2)} · ${surfaceText(g)}`
+    + (g ? '' : ' · <span class="warn">Not calibrated: mark something of known size, then More › Calibrate</span>');
+}
+
+function surfaceText(g) {
+  if (!planeShape()) return 'surface assumed square on (use Plane on a rectangle if it is at an angle)';
+  if (!g?.n) return 'plane set: calibrate to use it';
+  const a = surfaceAngles(g.n);
+  return `surface turned ${Math.abs(a.turn).toFixed(0)}°, tilted ${Math.abs(a.tilt).toFixed(0)}°`;
 }
 
 function saveShapes() {
@@ -499,7 +521,7 @@ function hitPoint(scr) {
 function finishOpen() {
   const open = m.shapes.find((s) => s.open);
   if (!open) return;
-  const valid = open.type === 'line' ? open.pts.length === 2 : open.pts.length >= 3;
+  const valid = open.type === 'line' ? open.pts.length === 2 : open.type === 'plane' ? open.pts.length === 4 : open.pts.length >= 3;
   if (valid) open.open = false; else m.shapes.splice(m.shapes.indexOf(open), 1);
 }
 
@@ -516,7 +538,9 @@ function tap(scr) {
   if (open) {
     open.pts.push(p);
     if (open.type === 'line' && open.pts.length === 2) { open.open = false; m.selected = open; }
+    if (open.type === 'plane' && open.pts.length === 4) { open.open = false; m.selected = open; }
   } else {
+    if (m.tool === 'plane') m.shapes = m.shapes.filter((x) => x.type !== 'plane'); // one surface per photo
     const s = { type: m.tool, pts: [p], open: true };
     m.shapes.push(s);
     m.selected = s;
@@ -633,16 +657,28 @@ $('btnCloseMore').addEventListener('click', () => el.moreMenu.classList.add('hid
 
 $('btnCalibrate').addEventListener('click', () => {
   el.moreMenu.classList.add('hidden');
-  const line = (m.selected?.type === 'line' && !m.selected.open) ? m.selected : [...m.shapes].reverse().find((s) => s.type === 'line' && !s.open);
-  if (!line) { toast('Draw a line along something of known length first.'); return; }
-  const mm = parseFloat(prompt('Real length of the selected line, in millimetres:', ''));
-  if (!(mm > 0)) return;
-  const longPx = Math.max(m.photo.w, m.photo.h);
-  const tanHalf = calibrate({ realLength: mm / 1000, pixelLength: dist(...line.pts), distance: m.photo.d, widthPx: longPx });
-  const fov = fovDegrees(tanHalf);
-  if (fov < 20 || fov > 120) { toast(`That gives a ${fov.toFixed(0)}° field of view, which is not plausible. Check the length and the line.`, 6000); return; }
-  store.setCalibration(m.photo.camKey, { tanHalf, fov, at: Date.now(), photo: m.photo.id, mm, d: m.photo.d });
-  toast(`Calibrated: ${fov.toFixed(1)}° across the long side. For best accuracy, calibrate on an object over 1 m long, 2 to 5 m away.`, 6000);
+  finishOpen();
+  const sel = m.selected && !m.selected.open && (m.selected.type === 'line' || m.selected.type === 'plane') ? m.selected : null;
+  const shape = sel || planeShape() || [...m.shapes].reverse().find((s) => s.type === 'line' && !s.open);
+  if (!shape) { toast('Mark something of known size first: a Plane rectangle (best) or a Line.'); return; }
+  let real, predict;
+  if (shape.type === 'plane') {
+    const txt = prompt('Real size of the Plane rectangle in mm: first side you tapped × second side (e.g. 1025 x 1025):', '');
+    const nums = (txt || '').match(/\d+(\.\d+)?/g)?.map(Number) || [];
+    if (nums.length < 2 || !(nums[0] > 0 && nums[1] > 0)) return;
+    real = [nums[0] / 1000, nums[1] / 1000];
+    predict = (t) => { const g = geom(t); const r = g?.n && measure3D(shape, g.K, g.S); return r ? [r.w, r.h] : null; };
+  } else {
+    const mm = parseFloat(prompt('Real length of the selected line, in millimetres:', ''));
+    if (!(mm > 0)) return;
+    real = [mm / 1000];
+    predict = (t) => { const g = geom(t); const r = measure3D(shape, g.K, g.S); return r ? [r.length] : null; };
+  }
+  const tanHalf = solveTanHalf(predict, real);
+  const fov = tanHalf ? fovDegrees(tanHalf) : NaN;
+  if (!(fov >= 20 && fov <= 120)) { toast(`That gives ${Number.isFinite(fov) ? `a ${fov.toFixed(0)}°` : 'no sensible'} field of view. Check the size you entered and the corners.`, 6000); return; }
+  store.setCalibration(m.photo.camKey, { tanHalf, fov, at: Date.now(), photo: m.photo.id, mm: real.map((v) => Math.round(v * 1000)).join(' × '), d: m.photo.d, method: shape.type });
+  toast(`Calibrated: ${fov.toFixed(1)}° across the long side.${shape.type === 'line' ? ' A Plane rectangle of known size allows for the camera angle and is more accurate.' : ''}`, 6000);
   draw();
 });
 
@@ -675,12 +711,13 @@ $('btnExport').addEventListener('click', async () => {
   ctx.drawImage(m.img, 0, 0);
   if (m.photo.laser) drawLaserMark(ctx, m.photo.laser, 8 * k);
   const prevSel = m.selected; m.selected = null;
-  drawShapes(ctx, (p) => p, { lw: 3 * k, r: 6 * k, font: 18 * k }, photoScale());
+  const g = geom();
+  drawShapes(ctx, (p) => p, { lw: 3 * k, r: 6 * k, font: 18 * k }, g);
   m.selected = prevSel;
   ctx.fillStyle = '#1b1f24'; ctx.fillRect(0, h, w, footer);
   ctx.fillStyle = '#fff'; ctx.font = `${16 * k}px system-ui, sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const when = new Date(m.photo.time).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' });
-  ctx.fillText(`${when}  ·  laser ${m.photo.d.toFixed(2)} m  ·  flat surface square to camera assumed${photoScale() ? '' : '  ·  NOT CALIBRATED'}`, 12 * k, h + footer / 2);
+  ctx.fillText(`${when}  ·  laser ${m.photo.d.toFixed(2)} m  ·  ${planeShape() ? surfaceText(g) : 'flat surface square to camera assumed'}${g ? '' : '  ·  NOT CALIBRATED'}`, 12 * k, h + footer / 2);
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
   const name = `spike-${new Date(m.photo.time).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.jpg`;
   const file = new File([blob], name, { type: 'image/jpeg' });
@@ -720,7 +757,7 @@ async function renderSettings() {
   const cals = store.getCalibrations();
   const keys = Object.keys(cals);
   el.calList.innerHTML = keys.length
-    ? keys.map((k) => `<li><b>${k}</b><br>${cals[k].fov.toFixed(1)}° · from ${cals[k].mm} mm at ${cals[k].d.toFixed(2)} m · ${new Date(cals[k].at).toLocaleDateString('en-AU')}</li>`).join('')
+    ? keys.map((k) => `<li><b>${k}</b><br>${cals[k].fov.toFixed(1)}° · from ${cals[k].method === 'plane' ? 'rectangle' : 'line'} ${cals[k].mm} mm at ${cals[k].d.toFixed(2)} m · ${new Date(cals[k].at).toLocaleDateString('en-AU')}</li>`).join('')
     : '<li class="muted">None yet.</li>';
   const lasers = store.getLaserAll();
   const lk = Object.keys(lasers);

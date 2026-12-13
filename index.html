@@ -59,14 +59,15 @@
       <canvas id="loupe" class="loupe hidden" width="240" height="240"></canvas>
       <div id="info" class="info"></div>
       <nav class="toolbar">
-        <button id="btnBack">‹ Camera</button>
+        <button id="btnBack">‹ Back</button>
         <button class="tool active" data-tool="line">Line</button>
         <button class="tool" data-tool="area">Area</button>
+        <button class="tool" data-tool="plane">Plane</button>
         <button id="btnUndo">Undo</button>
         <button id="btnMore">More</button>
       </nav>
       <div id="moreMenu" class="sheet hidden">
-        <button id="btnCalibrate">Calibrate from selected line</button>
+        <button id="btnCalibrate">Calibrate from Plane or selected line</button>
         <button id="btnDeleteShape">Delete selected shape</button>
         <button id="btnExport">Save / share image</button>
         <button id="btnDeletePhoto" class="danger">Delete photo</button>
@@ -87,8 +88,10 @@
 
       <h2>Calibration</h2>
       <ul id="calList" class="cal"></ul>
-      <p class="muted">To calibrate: take a photo of something with a known length, ideally over 1&nbsp;m long and 2 to 5&nbsp;m away,
-        square to the camera. Draw a line along it, then choose More › Calibrate and enter the real length.</p>
+      <p class="muted">To calibrate: photograph a rectangle of known size, as big as you can (a door is ideal), 2 to 5&nbsp;m away,
+        with the laser on it. Choose Plane and tap its four corners in order, zoomed in so each tap is on the corner.
+        Then More › Calibrate and enter its width and height (first side you tapped, then the second). This allows for the
+        camera being at an angle. A single Line of known length also works, but only if the photo was square on.</p>
       <button id="btnClearCal" class="danger">Clear calibrations</button>
 
       <h2>Laser alignment</h2>
@@ -100,8 +103,10 @@
       <button id="btnClearLaser" class="danger">Reset alignment</button>
 
       <h2>How measuring works</h2>
-      <p class="muted">The laser gives the distance to the point under the crosshair. Lengths are only right on a flat
-        surface that is square to the camera and at that distance. Points in front of or behind that surface will be wrong.
+      <p class="muted">The laser gives the distance to the point under the crosshair. Measurements are on the flat surface
+        through that point. If the surface is at an angle to the camera, choose Plane and tap the four corners of anything
+        rectangular on it (a picture, window, door, tile); the bigger the rectangle, the more accurate the angle.
+        Without a Plane the surface is assumed square on. Points in front of or behind the surface will be wrong.
         The laser averages several readings; in testing it was within about 2&nbsp;cm at 1 to 2&nbsp;m.</p>
 
       <h2>Diagnostics</h2>
