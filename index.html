@@ -130,6 +130,27 @@
         Without a Plane the surface is assumed square on. Points in front of or behind the surface will be wrong.
         The laser averages several readings; in testing it was within about 2&nbsp;cm at 1 to 2&nbsp;m.</p>
 
+      <h2>Spike battery</h2>
+      <p id="battNow" class="muted"></p>
+      <p class="muted">The level at the top of the screen is approximate. It is worked out from the voltage with the laser on,
+        which sags under load: about 4.0&nbsp;V is full. Until a run-down test has been saved as the scale, 4.0&nbsp;V counts
+        as 100% and 3.4&nbsp;V as 0%, in a straight line.</p>
+      <p><b>Run-down test</b></p>
+      <div class="actions">
+        <button id="btnBattLog" class="primary">Start battery log</button>
+        <button id="btnBattCsv">Export log</button>
+      </div>
+      <p id="battLogStatus" class="muted small"></p>
+      <div class="actions">
+        <button id="btnBattUse">Use as battery scale</button>
+        <button id="btnBattDefault">Reset scale</button>
+        <button id="btnBattClear" class="danger">Clear log</button>
+      </div>
+      <p class="muted">To find where this Spike runs out: charge it fully and unplug it, connect it, and tap Start battery log.
+        Then leave the phone on its charger with this page open and the screen on (the app keeps it awake) until the Spike
+        switches itself off. The laser stays on throughout, so the test matches real use; expect it to take a few hours.
+        Then tap Stop, and Use as battery scale. Export log gives the readings as a CSV for Excel.</p>
+
       <h2>Diagnostics</h2>
       <pre id="diag" class="diag"></pre>
     </section>

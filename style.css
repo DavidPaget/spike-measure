@@ -15,17 +15,17 @@ button:disabled { opacity: 0.4; }
 #bar { position: fixed; inset: 0 0 auto 0; height: calc(var(--bar) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) 10px 0; display: flex; align-items: center; gap: 10px;
   background: rgba(27,31,36,0.92); z-index: 10; }
-.pill { display: flex; align-items: center; gap: 8px; border-radius: 99px; padding: 8px 14px; }
+.pill { flex: none; display: flex; align-items: center; gap: 8px; border-radius: 99px; padding: 8px 14px; }
 .pill .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); }
 .pill[data-state="connecting"] .dot { background: var(--warn); animation: blink 0.8s infinite; }
 .pill[data-state="connected"] .dot { background: var(--ok); }
 @keyframes blink { 50% { opacity: 0.2; } }
-.power { font-size: 13px; color: var(--muted); }
+.power { flex: none; font-size: 13px; color: var(--muted); }
 .power.warn { color: var(--warn); }
-.gps { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.gps { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .gps.ok { color: var(--ok); }
 .gps.warn { color: var(--warn); }
-.dist { margin-left: auto; font: 700 26px/1 ui-monospace, monospace; color: var(--muted); }
+.dist { flex: none; margin-left: auto; font: 700 26px/1 ui-monospace, monospace; color: var(--muted); }
 .dist[data-stable="true"] { color: var(--ok); }
 
 main { position: fixed; inset: calc(var(--bar) + env(safe-area-inset-top)) 0 0 0; }

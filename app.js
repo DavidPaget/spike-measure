@@ -5,6 +5,7 @@ import * as store from './store.js';
 import { GeoTracker, targetPosition } from './geo.js';
 import { buildBackup, restoreBackup, measurementsCsv, photoStem } from './backup.js';
 import * as platform from './platform.js';
+import * as battery from './battery.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -48,19 +49,25 @@ spike.addEventListener('status', (e) => {
   el.spikeText.textContent = state === 'connected' ? 'Spike' : state === 'connecting' ? 'Connecting…' : 'Connect Spike';
   el.btnSpike.title = detail;
   if (state !== 'connected') filter.clear();
+  battLog.event(state);
   updateDistance();
   if (align.on) renderAlign();
 });
 let lastLaserAt = 0;
 spike.addEventListener('distance', (e) => { lastLaserAt = Date.now(); filter.add(e.detail.d); updateDistance(); if (align.on) alignReading(e.detail.d); });
 let lastPower = null;
+const volts = new battery.VoltSmoother();
+const battLog = new battery.BatteryLog();
 spike.addEventListener('power', (e) => {
-  const { usb, volts } = e.detail;
+  const { usb } = e.detail;
   lastPower = e.detail;
-  el.power.textContent = usb ? 'USB' : `${volts.toFixed(1)} V`;
-  // The laser still worked at 3.4 V; the cut-off is not known, so this is only a "charge soon" hint.
-  el.power.classList.toggle('warn', !usb && volts < 3.5);
-  el.power.title = !usb && volts < 3.5 ? 'Spike battery low: charge it soon' : '';
+  battLog.add(e.detail.volts, usb);
+  const v = volts.add(e.detail.volts);
+  const pct = battery.percent(v);
+  el.power.textContent = usb ? 'USB' : pct == null ? '' : `${pct}%`;
+  el.power.classList.toggle('warn', !usb && pct != null && pct < 20);
+  el.power.title = usb ? 'Spike on USB power' : v == null ? '' : `${v.toFixed(2)} V, about ${pct}%${pct < 20 ? ': charge it soon' : ''}`;
+  if (document.body.dataset.view === 'viewSettings') renderBattery();
 });
 spike.addEventListener('sentence', (e) => {
   diagLines.push(`${e.detail.ok ? ' ' : '!'} ${e.detail.raw}`);
@@ -897,6 +904,7 @@ async function renderSettings() {
   $('geoOn').checked = geoWanted();
   $('declination').value = store.getSetting('declination', '');
   renderGeoStatus();
+  renderBattery();
   el.diag.textContent = diagLines.join('\n') || '(no data yet: connect the Spike)';
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
   const current = store.getSetting('camera', '');
@@ -922,6 +930,89 @@ $('declination').addEventListener('change', (e) => {
   renderGps(); renderGeoStatus();
 });
 $('btnAlign').addEventListener('click', () => { show('viewCamera'); enterAlign(); });
+
+// ---------- battery ----------
+const mins = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+function renderBattery() {
+  const v = volts.value();
+  const scale = battery.getScale();
+  const now = lastPower?.usb ? 'On USB power.' : v == null ? 'No reading yet: connect the Spike.' : `Now ${v.toFixed(2)} V, about ${battery.percent(v)}%.`;
+  $('battNow').textContent = `${now} Scale: ${scale
+    ? `from a ${mins(scale.from.minutes)} run-down, ${scale.from.startV.toFixed(2)} V to ${scale.from.endV.toFixed(2)} V (${new Date(scale.made).toLocaleDateString('en-AU')}).`
+    : 'default straight line, 3.4 V to 4.0 V.'}`;
+  const s = battLog.summary();
+  let txt = 'No log.';
+  if (s) {
+    txt = `${s.running ? 'Logging' : 'Stopped'}: ${mins(s.minutes)}, ${s.count} readings`
+      + (s.startV != null ? `, ${s.startV.toFixed(2)} V → ${s.lastV.toFixed(2)} V` : '')
+      + (s.disconnects ? `, ${s.disconnects} connection drop${s.disconnects === 1 ? '' : 's'}` : '') + '.';
+    if (s.running && s.quietMin >= 2) txt += ` No reading for ${mins(s.quietMin)}: if the Spike has switched off, tap Stop.`;
+    if (s.running && !s.count) txt += spike.state === 'connected' ? ' Waiting for the first reading…' : ' Connect the Spike to start recording.';
+  }
+  $('battLogStatus').textContent = txt;
+  $('btnBattLog').textContent = s?.running ? 'Stop battery log' : 'Start battery log';
+  $('btnBattUse').disabled = !s || s.running || s.count < 10;
+  $('btnBattCsv').disabled = !s?.count;
+  $('btnBattDefault').disabled = !scale;
+}
+setInterval(() => { if (document.body.dataset.view === 'viewSettings') renderBattery(); }, 15000);
+
+// Keep the screen on while logging, or the phone sleeps and the Bluetooth link and readings stop.
+let battWake = null;
+async function holdWake() {
+  if (!battLog.running || document.hidden || battWake) return;
+  try { battWake = await navigator.wakeLock?.request('screen'); battWake?.addEventListener('release', () => { battWake = null; }); } catch { /* optional */ }
+}
+document.addEventListener('visibilitychange', holdWake);
+
+$('btnBattLog').addEventListener('click', () => {
+  if (battLog.running) {
+    if (!confirm('Stop the battery log?')) return;
+    battLog.stop();
+    battWake?.release().catch(() => {});
+  } else {
+    if (battLog.log?.samples?.length && !confirm('Start a new log? The current one will be replaced (export it first if you want it).')) return;
+    battLog.start();
+    battLog.event(spike.state);
+    holdWake();
+    if (spike.state !== 'connected') toast('Logging. Connect the Spike to start recording readings.');
+  }
+  renderBattery();
+});
+$('btnBattCsv').addEventListener('click', () => {
+  const d = new Date(battLog.log.started);
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  saveFile(new Blob([battLog.csv()], { type: 'text/csv' }), `spike-battery-log-${stamp}.csv`, 'text/csv');
+});
+$('btnBattUse').addEventListener('click', () => {
+  const s = battLog.summary();
+  const scale = battery.scaleFromLog(battLog.log);
+  if (!scale) { toast('Not enough readings on battery power to make a scale.'); return; }
+  const doubts = [];
+  if (s.minutes < 30) doubts.push(`it only ran ${mins(s.minutes)}`);
+  if (scale.from.startV < 3.9) doubts.push(`it started at ${scale.from.startV.toFixed(2)} V, so the Spike may not have been fully charged`);
+  if (scale.from.endV > 3.6) doubts.push(`it ended at ${scale.from.endV.toFixed(2)} V, so the Spike may not have run flat`);
+  if (s.disconnects > 1) doubts.push('the connection dropped during the test, so there may be gaps');
+  const msg = doubts.length
+    ? `This log may not give a good scale: ${doubts.join('; ')}. Use it anyway?`
+    : `Use this ${mins(s.minutes)} run-down (${scale.from.startV.toFixed(2)} V to ${scale.from.endV.toFixed(2)} V) as the battery scale?`;
+  if (!confirm(msg)) return;
+  battery.setScale(scale);
+  toast('Battery scale saved.');
+  renderBattery();
+});
+$('btnBattDefault').addEventListener('click', () => {
+  if (!confirm('Go back to the default straight-line scale (3.4 V to 4.0 V)?')) return;
+  battery.setScale(null);
+  renderBattery();
+});
+$('btnBattClear').addEventListener('click', () => {
+  if (!battLog.log) return;
+  if (!confirm('Delete the battery log?')) return;
+  battLog.clear();
+  battWake?.release().catch(() => {});
+  renderBattery();
+});
 $('btnClearLaser').addEventListener('click', () => {
   if (confirm('Reset the laser alignment for every camera?')) { localStorage.removeItem('spike.laser'); renderSettings(); }
 });
@@ -943,6 +1034,7 @@ if ('serviceWorker' in navigator) {
 // Ask Chrome not to clear photos when space runs low (granted silently once the app is installed).
 navigator.storage?.persist?.().catch(() => {});
 renderGps();
+holdWake(); // a log left running before a reload carries on
 if (!platform.hasBluetooth()) toast(platform.noBluetoothMessage(), 8000);
 show('viewCamera');
-if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign, geo, renderGallery };
+if (location.hostname === 'localhost') window.__test = { openPhoto, store, m, filter, draw, align, alignReading, enterAlign, nudge, spike, cam, placeCrosshair, renderAlign, geo, renderGallery, battLog, battery, volts };

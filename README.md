@@ -21,6 +21,10 @@ Each photo also records the phone's GPS position and the compass direction the c
 this off in Settings). The compass reads magnetic north; enter the local declination in Settings for
 true north.
 
+The Spike's battery shows as an approximate percentage, worked out from its voltage with the laser
+on (about 4.0 V is full). Settings › Spike battery has a run-down test: log the voltage from full
+until the Spike switches off, then use that run as the scale for a more accurate percentage.
+
 Photos › Back up all makes a ZIP that opens on any computer: the original photos, `measurements.csv`
 and `data.json`. Restore adds what the phone does not have and never overwrites. Photos › Export CSV
 gives the measurements alone: one row per measurement, with the laser distance, GPS position, camera
