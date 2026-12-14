@@ -121,14 +121,27 @@ export function toPlane(p, K, S) {
   return [r[0] * t, r[1] * t, r[2] * t];
 }
 
-/** Real lengths/areas on the surface. Pixel coordinates are in full-resolution image space. */
+/** Angle in degrees at b between the arms b→a and b→c; works for 2D {x,y} and 3D [x,y,z] points. */
+export function angleAt(a, b, c) {
+  const v = (p) => (Array.isArray(p) ? p : [p.x, p.y, 0]);
+  const u = sub(v(a), v(b)), w = sub(v(c), v(b));
+  const k = norm(u) * norm(w);
+  return k > 0 ? (Math.acos(Math.min(1, Math.max(-1, dot(u, w) / k))) * 180) / Math.PI : NaN;
+}
+
+/**
+ * Real lengths/areas on the surface. Pixel coordinates are in full-resolution image space.
+ * Shapes: line (2 points), path (open polyline), area (closed polygon), plane (4-corner rectangle),
+ * angle (3 points: arm end, vertex, arm end).
+ */
 export function measure3D(shape, K, S) {
   const X = shape.pts.map((p) => toPlane(p, K, S));
   if (X.some((x) => !x)) return null;
   const seg = (i, j) => norm(sub(X[j], X[i]));
   let len = 0;
   for (let i = 1; i < X.length; i++) len += seg(i - 1, i);
-  if (shape.type === 'line') return { length: len };
+  if (shape.type === 'line' || shape.type === 'path') return { length: len };
+  if (shape.type === 'angle') return X.length === 3 ? { angle: angleAt(X[0], X[1], X[2]), a: seg(1, 0), b: seg(1, 2) } : null;
   const closed = len + (X.length > 2 ? seg(X.length - 1, 0) : 0);
   let a = [0, 0, 0];
   for (let i = 0; i < X.length; i++) a = a.map((v, k) => v + cross(X[i], X[(i + 1) % X.length])[k]);

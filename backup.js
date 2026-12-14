@@ -126,6 +126,8 @@ const CSV_COLUMNS = [
   'latitude', 'longitude', 'gps_accuracy_m', 'altitude_m', 'gps_fix_age_s',
   'camera_heading_deg', 'heading_north', 'compass_accuracy_deg', 'camera_pitch_deg', 'target_latitude', 'target_longitude', 'target_rise_m',
   'calibrated', 'surface', 'shape_no', 'shape', 'length_m', 'width_m', 'height_m', 'area_m2', 'perimeter_m',
+  // Added for the desktop page; new columns go on the end so existing spreadsheets keep their layout.
+  'angle_deg', 'shape_name', 'note',
 ];
 
 function cell(v) {
@@ -156,11 +158,12 @@ export function measurementsCsv(photos, { calibrations = store.getCalibrations()
       fix(tgt?.lat, 7), fix(tgt?.lon, 7), fix(tgt?.rise, 2),
       g ? 'yes' : 'no', surf,
     ];
-    if (!shapes.length) { rows.push([...base, null, null, null, null, null, null, null].map(cell).join(',')); continue; }
+    if (!shapes.length) { rows.push([...base, null, null, null, null, null, null, null, null, null, null].map(cell).join(',')); continue; }
     shapes.forEach((s, i) => {
       const r = g ? measure3D(s, g.K, g.S) : null;
-      const area = s.type === 'line' ? null : r?.area;
-      rows.push([...base, i + 1, s.type, fix(r?.length, 3), fix(r?.w, 3), fix(r?.h, 3), fix(area, 3), fix(r?.perimeter, 3)].map(cell).join(','));
+      const area = s.type === 'area' || s.type === 'plane' ? r?.area : null;
+      rows.push([...base, i + 1, s.type, fix(r?.length, 3), fix(r?.w, 3), fix(r?.h, 3), fix(area, 3), fix(r?.perimeter, 3),
+        fix(r?.angle, 1), s.name || null, s.note || null].map(cell).join(','));
     });
   }
   return `﻿${rows.join('\r\n')}\r\n`;
@@ -172,6 +175,11 @@ export const BACKUP_FORMAT = 1;
 
 export async function buildBackup({ declination = 0 } = {}) {
   const photos = await store.listPhotos();
+  return makeBackup({ photos, calibrations: store.getCalibrations(), laser: store.getLaserAll(), declination });
+}
+
+/** The backup ZIP for any set of photos (with their blobs), calibrations and laser alignments. Used by the desktop page too. */
+export async function makeBackup({ photos, calibrations, laser, declination = 0, from = 'phone' }) {
   const files = [];
   const meta = [];
   for (const p of photos) {
@@ -182,25 +190,29 @@ export async function buildBackup({ declination = 0 } = {}) {
   }
   const data = {
     app: 'spike-measure', format: BACKUP_FORMAT, exported: new Date().toISOString(),
-    photos: meta, calibrations: store.getCalibrations(), laser: store.getLaserAll(),
-    settings: { declination },
+    photos: meta, calibrations, laser, settings: { declination }, from,
   };
   files.unshift(
-    { name: 'measurements.csv', data: measurementsCsv(photos, { declination }) },
+    { name: 'measurements.csv', data: measurementsCsv(photos, { calibrations, declination }) },
     { name: 'data.json', data: JSON.stringify(data, null, 1) },
   );
   return { blob: await makeZip(files), count: photos.length };
 }
 
-/** Adds photos, calibrations and laser alignments the phone does not have. Never overwrites. */
-export async function restoreBackup(file) {
+/** Reads and checks a backup ZIP: its entries and its data.json. */
+export async function openBackup(file) {
   const zip = await readZip(file);
   const dataEntry = zip.get('data.json');
   if (!dataEntry) throw new Error('This ZIP is not a Spike Measure backup (no data.json)');
   const data = JSON.parse(new TextDecoder().decode(await dataEntry()));
   if (data.app !== 'spike-measure') throw new Error('This ZIP is not a Spike Measure backup');
   if (data.format > BACKUP_FORMAT) throw new Error('This backup is from a newer version of the app: update it first');
+  return { zip, data };
+}
 
+/** Adds photos, calibrations and laser alignments the phone does not have. Never overwrites. */
+export async function restoreBackup(file) {
+  const { zip, data } = await openBackup(file);
   const have = new Set((await store.listPhotos()).map((p) => p.id));
   const res = { added: 0, skipped: 0, missing: 0, calibrations: 0, laser: 0, settings: data.settings || {} };
   for (const meta of data.photos || []) {
