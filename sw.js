@@ -1,7 +1,8 @@
 // Caches the app shell so it opens with no signal on site. Bump CACHE on every release.
-const CACHE = 'spike-v9';
+const CACHE = 'spike-v10';
 const SHELL = ['./', 'index.html', 'app.js', 'spike.js', 'measure.js', 'store.js', 'geo.js', 'backup.js', 'platform.js', 'style.css',
-  'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+  'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'desktop.html', 'desktop.js', 'desktop.css', 'desktop-store.js'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' skips the browser's HTTP cache (GitHub Pages allows 10 minutes), so a release gets fresh files.

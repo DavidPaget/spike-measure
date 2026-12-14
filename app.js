@@ -523,9 +523,14 @@ function drawLaserMark(ctx, p, r) {
   }
 }
 
+// Path and Angle come from the desktop page (desktop.html). The phone keeps them, and they are in its CSV,
+// but it does not draw or edit them.
+const PHONE_TYPES = new Set(['line', 'area', 'plane']);
+
 /** Draw shapes in a coordinate space given by map(); sizes in that space's pixels. */
 function drawShapes(ctx, map, { lw, r, font }, g) {
   for (const s of m.shapes) {
+    if (!PHONE_TYPES.has(s.type)) continue;
     const pts = s.pts.map(map);
     const sel = s === m.selected;
     const colour = s.type === 'line' ? '#ffd400' : s.type === 'plane' ? '#4da3ff' : '#2ee6a8';
@@ -586,7 +591,7 @@ function snapshot() { m.undo.push(JSON.stringify(m.shapes)); if (m.undo.length >
 function hitPoint(scr) {
   let best = null, bd = 26;
   const order = m.selected ? [m.selected, ...m.shapes.filter((s) => s !== m.selected)] : [...m.shapes].reverse();
-  for (const s of order) s.pts.forEach((p, i) => { const d = dist(toScr(p), scr); if (d < bd) { bd = d; best = { shape: s, i }; } });
+  for (const s of order) if (PHONE_TYPES.has(s.type)) s.pts.forEach((p, i) => { const d = dist(toScr(p), scr); if (d < bd) { bd = d; best = { shape: s, i }; } });
   return best;
 }
 

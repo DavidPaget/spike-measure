@@ -26,4 +26,18 @@ and `data.json`. Restore adds what the phone does not have and never overwrites.
 gives the measurements alone: one row per measurement, with the laser distance, GPS position, camera
 direction and an approximate position for the laser target.
 
+## On a computer
+
+https://davidpaget.github.io/spike-measure/desktop.html measures the phone's photos with a mouse and keyboard, in
+Chrome or Edge. Open a backup ZIP from the phone (or drop it on the window). It has the phone's Line, Area and Plane
+tools, plus **Path** (length along several points) and **Angle**, with zoom to the pixel, a magnifier, snapping to
+existing points, arrow-key nudging, undo, and a name and note on every measurement. **Results table** lists every
+measurement on every photo; click a row to open it. Calibration can be done or redone here too.
+
+The photos and the work done on them stay in that browser until **Clear**. Opening another backup adds the photos
+not already there and keeps the work on those that are. **Save backup** writes a ZIP in the phone's format (photos,
+`measurements.csv`, `data.json`); **Export** gives the CSV or the marked-up photos. Nothing goes back to the phone on
+its own: the phone's Restore adds only photos it does not have, and it shows Path and Angle measurements in the CSV
+but does not draw them.
+
 Not affiliated with ikeGPS.

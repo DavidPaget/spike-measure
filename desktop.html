@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1f24">
+  <title>Spike Measure – Desktop</title>
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="desktop.css">
+</head>
+<body data-view="measure">
+  <header class="top">
+    <h1>Spike Measure <span>desktop</span></h1>
+    <button id="btnOpen" class="primary">Open backup…</button>
+    <input id="openFile" type="file" accept=".zip,application/zip" multiple hidden>
+    <div class="seg" role="tablist">
+      <button id="tabMeasure" role="tab" class="active">Measure</button>
+      <button id="tabTable" role="tab">Results table</button>
+    </div>
+    <span class="spacer"></span>
+    <label class="decl" title="Magnetic declination for compass headings: about −1° in Perth, +12° in Sydney (negative is west)">
+      Declination <input id="decl" type="number" step="0.1" placeholder="0"> °E</label>
+    <div class="menu-wrap">
+      <button id="btnExport">Export ▾</button>
+      <div id="exportMenu" class="menu hidden">
+        <button id="btnCsv">Measurements CSV</button>
+        <button id="btnMarked">Marked-up photo (this one)</button>
+        <button id="btnMarkedAll">Marked-up photos (all, ZIP)</button>
+      </div>
+    </div>
+    <button id="btnSave" title="Photos, measurements and calibrations in the phone's backup format">Save backup</button>
+    <button id="btnClear" class="danger" title="Remove every photo from this computer's workspace">Clear</button>
+  </header>
+
+  <div id="empty" class="empty hidden">
+    <div class="empty-card">
+      <h2>Open a backup from the phone</h2>
+      <p>On the phone: <b>Photos › Back up all</b>, then copy the ZIP to this computer.
+        Open it here with <b>Open backup…</b> or drop it on this window.</p>
+      <p class="muted">Photos stay on this computer, in this browser, until you clear them. Opening another backup adds the photos
+        not already here and keeps your work on the ones that are. Nothing goes back to the phone: save a backup or export the
+        CSV when you are done.</p>
+    </div>
+  </div>
+
+  <div id="layout" class="layout">
+    <aside id="photoList" class="photos" aria-label="Photos"></aside>
+
+    <section class="stage">
+      <nav class="toolbar">
+        <button class="tool" data-tool="select" title="Select and move points (V)"><b>V</b> Select</button>
+        <button class="tool active" data-tool="line" title="Distance between two points (L)"><b>L</b> Line</button>
+        <button class="tool" data-tool="path" title="Length along several points (P)"><b>P</b> Path</button>
+        <button class="tool" data-tool="area" title="Area and perimeter (A)"><b>A</b> Area</button>
+        <button class="tool" data-tool="angle" title="Angle between two arms (G)"><b>G</b> Angle</button>
+        <button class="tool" data-tool="plane" title="Rectangle that sets the surface angle (R)"><b>R</b> Plane</button>
+        <span class="sep"></span>
+        <button id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+        <span class="sep"></span>
+        <button id="btnFit" title="Fit photo (F)">Fit</button>
+        <button id="btn100" title="Actual pixels (1)">1:1</button>
+        <span id="zoom" class="zoom"></span>
+      </nav>
+      <div id="wrap" class="canvas-wrap">
+        <canvas id="canvas"></canvas>
+        <canvas id="loupe" class="loupe hidden" width="400" height="400"></canvas>
+        <div id="hint" class="hint"></div>
+      </div>
+      <div id="info" class="info"></div>
+    </section>
+
+    <aside class="side">
+      <section>
+        <h2>Measurements</h2>
+        <ul id="shapeList" class="shape-list"></ul>
+      </section>
+      <section id="selPanel" class="hidden">
+        <h2 id="selTitle">Selected</h2>
+        <label class="field">Name <input id="selName" type="text" placeholder="e.g. Door width"></label>
+        <label class="field">Note <textarea id="selNote" rows="2"></textarea></label>
+        <table id="selValues" class="values"></table>
+        <button id="btnDeleteShape" class="danger small">Delete measurement</button>
+      </section>
+      <section id="calPanel">
+        <h2>Calibration</h2>
+        <p id="calStatus" class="small"></p>
+        <div id="calForm"></div>
+      </section>
+      <section>
+        <h2>Photo</h2>
+        <p id="photoMeta" class="small muted"></p>
+        <button id="btnRemovePhoto" class="danger small">Remove photo from this computer</button>
+      </section>
+      <section>
+        <h2>Mouse and keys</h2>
+        <dl class="keys small">
+          <dt>Wheel</dt><dd>zoom at the pointer</dd>
+          <dt>Drag empty space</dt><dd>pan (or middle button, or hold Space)</dd>
+          <dt>Drag a point</dt><dd>move it; it snaps to nearby points</dd>
+          <dt>Click a point</dt><dd>select it, then arrows nudge it one screen pixel (Shift: ten)</dd>
+          <dt>Alt+click a point</dt><dd>start a new measurement on it</dd>
+          <dt>Shift while placing</dt><dd>keep to 45° steps</dd>
+          <dt>Enter</dt><dd>finish a Path or Area</dd>
+          <dt>Esc</dt><dd>cancel the one being drawn, or deselect</dd>
+          <dt>Delete</dt><dd>delete the selected measurement</dd>
+          <dt>PgUp / PgDn</dt><dd>previous / next photo</dd>
+        </dl>
+      </section>
+    </aside>
+  </div>
+
+  <section id="tableView" class="table-view">
+    <p id="tableSummary" class="muted small"></p>
+    <table id="results" class="results"></table>
+  </section>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script type="module" src="desktop.js"></script>
+</body>
+</html>
